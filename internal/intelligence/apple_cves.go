@@ -1768,17 +1768,28 @@ func (s *AppleCVEStore) Summary(ctx context.Context) (*AppleCVESummary, error) {
 }
 
 func (s *AppleCVEStore) Mark(ctx context.Context, cveID, advisoryURL, product, component, status, evidence string) error {
+	return s.MarkWithBlocker(ctx, cveID, advisoryURL, product, component, status, evidence, "")
+}
+
+// MarkWithBlocker is the filter-mode twin of MarkLeadTargetsWithBlocker: the
+// typed blocker code is normalized and persisted to diff_blocker_code instead
+// of being dropped (the CLI printed blocker=<code> while the column stayed '').
+func (s *AppleCVEStore) MarkWithBlocker(ctx context.Context, cveID, advisoryURL, product, component, status, evidence, blockerCode string) error {
 	if cveID == "" || status == "" {
 		return fmt.Errorf("mark requires cve id and status")
 	}
-	status, err := NormalizeAppleCVEMarkStatus(status, evidence)
+	normalizedBlocker, err := NormalizeAppleCVEBlockerCode(blockerCode)
+	if err != nil {
+		return err
+	}
+	status, _, err = NormalizeAppleCVEMarkStatusWithBlocker(status, normalizedBlocker, evidence)
 	if err != nil {
 		return err
 	}
 	now := time.Now().Format(time.RFC3339Nano)
 	substatus, reason := appleCVEStatusContextForMark(status, evidence)
-	query := `UPDATE apple_cve_matrix SET status=?, status_substatus=?, status_reason=?, diff_evidence=?, last_diffed=?, updated_at=? WHERE cve_id=?`
-	args := []any{status, substatus, reason, evidence, now, now, cveID}
+	query := `UPDATE apple_cve_matrix SET status=?, status_substatus=?, status_reason=?, diff_evidence=?, diff_blocker_code=?, last_diffed=?, updated_at=? WHERE cve_id=?`
+	args := []any{status, substatus, reason, evidence, normalizedBlocker, now, now, cveID}
 	if advisoryURL != "" {
 		query += " AND advisory_url=?"
 		args = append(args, advisoryURL)

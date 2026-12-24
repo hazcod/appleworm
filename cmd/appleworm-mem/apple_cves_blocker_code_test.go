@@ -192,3 +192,34 @@ func TestAppleCVEMarkTerminalOnIOSRowIgnoresProseImageScrape(t *testing.T) {
 		t.Fatalf("needs-diff with prose-scraped images must still be rejected, err=%v", err)
 	}
 }
+
+// Filter-mode Mark (-cve/-product) must persist the typed blocker, and an
+// empty blocker must still leave the column empty (opposite edge).
+func TestAppleCVEFilterModeMarkPersistsTypedBlocker(t *testing.T) {
+	dir := t.TempDir()
+	setYieldNextFixtureEnv(t, dir)
+	lead := "apple-cve-cve-2026-64739-macos-14-8-8-libnotify-filter"
+	seedAppleCVERow(t, dir, blockerCodeFixtureRow(lead))
+	store := openBlockerCodeStore(t, dir)
+	ctx := context.Background()
+	if err := store.MarkWithBlocker(ctx, "CVE-2026-64739", "", "macOS", "", "deferred", "arch unsupported on this host", intelligence.AppleCVEBlockerMissingPair); err != nil {
+		t.Fatal(err)
+	}
+	row, err := appleCVEFindLeadRow(ctx, store, lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.DiffBlockerCode != intelligence.AppleCVEBlockerMissingPair {
+		t.Fatalf("diff_blocker_code=%q, want %q", row.DiffBlockerCode, intelligence.AppleCVEBlockerMissingPair)
+	}
+	if err := store.MarkWithBlocker(ctx, "CVE-2026-64739", "", "macOS", "", "deferred", "x concrete evidence", ""); err != nil {
+		t.Fatal(err)
+	}
+	row, _ = appleCVEFindLeadRow(ctx, store, lead)
+	if row.DiffBlockerCode != "" {
+		t.Fatalf("empty blocker must clear the column, got %q", row.DiffBlockerCode)
+	}
+	if err := store.MarkWithBlocker(ctx, "CVE-2026-64739", "", "macOS", "", "deferred", "x", "bogus-code"); err == nil {
+		t.Fatal("unknown blocker code must be rejected")
+	}
+}

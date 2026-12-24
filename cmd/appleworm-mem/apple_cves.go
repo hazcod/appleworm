@@ -404,7 +404,7 @@ func cmdAppleCVEs(args []string) {
 			fmt.Printf("marked lead=%s status=%s disposition=%s queryable=%s blocker=%s required-pair=%s recheck=%s\n", result.LeadKey, result.Status, result.Disposition, queryable, emptyAppleCVEValue(blockerCode, "unstated"), demandLine, appleCVELeadRecheckCommand(result.LeadKey))
 			return
 		}
-		if err := store.Mark(ctx, *cve, *advisory, *product, *component, effectiveStatus, *evidence); err != nil {
+		if err := store.MarkWithBlocker(ctx, *cve, *advisory, *product, *component, effectiveStatus, *evidence, blockerCode); err != nil {
 			fmt.Fprintln(os.Stderr, "apple-cves mark:", err)
 			os.Exit(1)
 		}
