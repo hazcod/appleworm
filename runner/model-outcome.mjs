@@ -37,3 +37,13 @@ export function appendModelOutcomeEvent({ mem, root, payload, memTimeoutMs = 600
   } catch {}
   return true;
 }
+
+// checkerVerifiedGate0 returns 1 when a self-claimed Gate-0 artifact (gate0Ready) was CONFIRMED by the
+// dual-LLM checker -- impact proven and neither prerequisite nor impact overclaimed -- else 0. An MLX
+// producer that set verified_artifacts = candidate_findings (gate0Ready?1:0) pinned
+// precision_after_checker at 1 and inflated outcome.pass regardless of the checker's actual ruling; the
+// verified-artifact count must reflect the checker's verdict, not the hunter's self-claim.
+export function checkerVerifiedGate0(gate0Ready, verdict) {
+  if (!gate0Ready || !verdict || typeof verdict !== "object") return 0;
+  return verdict.impact_proven === true && !verdict.impact_overclaim && !verdict.prerequisite_overclaim ? 1 : 0;
+}

@@ -35,7 +35,7 @@ import {
   VARIANT_STAGING_CONTRACT,
   HUNTER_SOURCE_MAINTENANCE_CONTRACT,
 } from "./hunter-contracts.mjs";
-import { appendModelOutcomeEvent } from "./model-outcome.mjs";
+import { appendModelOutcomeEvent, checkerVerifiedGate0 } from "./model-outcome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MEM = process.env.APPLEWORM_MEM_BIN || path.join(ROOT, "bin", "appleworm-mem");
@@ -1199,6 +1199,10 @@ GATE-0: a finding needs a runtime artifact (crash .ips, FAR, dtrace, FLAG_CAPTUR
               checker_gap_work: v.gap_work ? String(v.gap_work).slice(0, 500) : undefined,
             };
             for (const k of Object.keys(checkerFields)) if (checkerFields[k] === undefined) delete checkerFields[k];
+            // A gate0 self-claim is a VERIFIED artifact only if the checker confirmed it (impact proven,
+            // not overclaimed). Set here (v in scope); the ...checkerFields spread overrides the honest
+            // default below, so precision_after_checker is no longer pinned at 1 by verified==candidate.
+            checkerFields.verified_artifacts = checkerVerifiedGate0(gate0Ready, v);
             console.log(`[mlx] checker verdict=${v.verdict} precision=${v.precision_after_checker} FN=${v.false_negative} preOC=${v.prerequisite_overclaim} impOC=${v.impact_overclaim}`);
             if (v.false_negative === true) console.log(`[mlx] CHECKER FALSE_NEGATIVE — lead should re-open, not fold: ${String(v.gap_work || "").slice(0, 200)}`);
             if (v.false_negative === true && status === "done") {
@@ -1276,7 +1280,8 @@ GATE-0: a finding needs a runtime artifact (crash .ips, FAR, dtrace, FLAG_CAPTUR
           artifact: gate0Ready ? "data/learning/mlx-hunt/*.jsonl" : "NONE",
           failure_class: status === "error" ? "chat-error" : (productive ? "none" : (status === "maxturns" ? "no-progress-maxturns" : "no-state-change")),
           accepted_findings: 0,
-          verified_artifacts: gate0Ready ? 1 : 0,
+          gate0_ready: gate0Ready, // progress/pass signal (hunter reached a gate0 artifact); decoupled from verified_artifacts (checker-confirmed = precision)
+          verified_artifacts: 0, // honest default; ...checkerFields spread sets 1 only when the checker confirmed (checkerVerifiedGate0)
           cost_usd_est: 0,
           prompt_tokens_est: 0,
           empty_trace_turns: totalToolCalls === 0 ? 1 : 0,
