@@ -914,10 +914,15 @@ func markAppleCVELeadWithCacheAdmissionContextAndBlocker(ctx context.Context, st
 	// producer/support-only one.
 	cleanPersisted := len(images) == 0 && len(persistedImages) > 0 && len(persistedImages) == len(row.TargetImages) &&
 		!appleCVETargetImagesContainProducerOrSupport(row.TargetImages)
-	if len(images) == 0 && !cleanPersisted {
+	// A terminal disposition (covered|dead) on a product that needs product-specific
+	// target evidence must not infer images from prose: the scraped macOS install
+	// names then trip the product provenance gate for a reason unrelated to the
+	// status. Only typed images (TARGET_IMAGES / -target-images) or persisted ones count.
+	proseScrapeAllowed := !((status == "covered" || status == "dead") && intelligence.AppleCVERequiresProductSpecificTargetEvidence(row.Product))
+	if len(images) == 0 && !cleanPersisted && proseScrapeAllowed {
 		images = preferredAppleCVEConcreteTargetsForComponent(evidenceTokens, row.Component)
 	}
-	if len(images) == 0 && !cleanPersisted {
+	if len(images) == 0 && !cleanPersisted && proseScrapeAllowed {
 		images = preferredAppleCVEDiffImagesForComponent(evidenceTokens, row.Component)
 	}
 	var deterministicImages []string

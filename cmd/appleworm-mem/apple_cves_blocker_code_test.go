@@ -167,3 +167,28 @@ func TestAppleCVEBlockerCodeAcceptsUpstreamEmbargoedAsRetryableDiffBlocker(t *te
 		t.Fatal("upstream embargo blocks source attribution, not runtime conversion")
 	}
 }
+
+func TestAppleCVEMarkTerminalOnIOSRowIgnoresProseImageScrape(t *testing.T) {
+	dir := t.TempDir()
+	setYieldNextFixtureEnv(t, dir)
+	lead := "apple-cve-cve-2026-64739-ios-17-6-imageio"
+	r := blockerCodeFixtureRow(lead)
+	r.Product, r.Version, r.ReleaseName, r.Component, r.TargetImages = "iOS", "17.6", "iOS 17.6", "ImageIO", nil
+	seedAppleCVERow(t, dir, r)
+	store := openBlockerCodeStore(t, dir)
+	ev := "ImageIO libTIFF at /System/Library/Frameworks/ImageIO.framework/ImageIO cited as macOS cache evidence"
+	if _, err := markAppleCVELeadWithCacheAdmissionAndContext(context.Background(), store, lead, "covered", ev, appleCVEMarkStatusContextOverride{}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := appleCVEFindLeadRow(context.Background(), store, lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "covered" || len(row.TargetImages) != 0 {
+		t.Fatalf("status=%q target_images=%v, want covered with no prose-derived images", row.Status, row.TargetImages)
+	}
+	// Opposite edge: non-terminal needs-diff on the same shape still hits the provenance gate.
+	if _, err := markAppleCVELeadWithCacheAdmissionAndContext(context.Background(), store, lead, "needs-diff", ev, appleCVEMarkStatusContextOverride{}); err == nil || !strings.Contains(err.Error(), "TARGET_PRODUCT") {
+		t.Fatalf("needs-diff with prose-scraped images must still be rejected, err=%v", err)
+	}
+}
