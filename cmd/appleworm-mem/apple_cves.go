@@ -2644,7 +2644,7 @@ func appleCVERequeuedCacheReadyEvidence(row intelligence.AppleCVEMatrixRow) stri
 }
 
 func appleCVEFindLeadRow(ctx context.Context, store *intelligence.AppleCVEStore, leadKey string) (intelligence.AppleCVEMatrixRow, error) {
-	rows, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "all", Limit: 10000, NewestFirst: true})
+	rows, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "all", Limit: 0, NewestFirst: true}) // 0 = unbounded; a fixed cap hid the oldest rows once the matrix outgrew it
 	if err != nil {
 		return intelligence.AppleCVEMatrixRow{}, err
 	}
