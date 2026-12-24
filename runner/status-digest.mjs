@@ -1815,6 +1815,20 @@ function packageEvidenceUnreconciledRows(row = {}, surfacedRows = null) {
   });
 }
 
+function packageSubmittedDupTickets(target, rawJson = null) {
+  // SSOT: the Go matcher (package-dup-check) owns identity matching; this only consumes its typed JSON.
+  // rawJson is a test-injection seam (mirrors packageEvidenceUnreconciledRows(surfacedRows)).
+  try {
+    const out = rawJson != null ? rawJson : execFileSync(MEM, ["package-dup-check", "-dir", String(target), "-root", "submissions", "-json"], {
+      cwd: ROOT, encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"],
+    });
+    const res = JSON.parse(out);
+    return Array.isArray(res?.component_tickets) ? res.component_tickets : [];
+  } catch {
+    return [];
+  }
+}
+
 async function notifyPackageReady(data, args = new Set()) {
   const ready = data?.submissions?.package_ready || [];
   let notified = {};
@@ -1854,7 +1868,30 @@ async function notifyPackageReady(data, args = new Set()) {
 
     const target = String(row.target || row.package_dir || path.join("submissions", name));
     const readyStatus = OPERATOR_READY_PACKAGE_STATUSES.has(String(row.status || "")) ? row.status : "submit-ready";
-    const due = first || now - last >= PACKAGE_READY_REMINDER_SEC || rec.status === "evidence-unreconciled";
+    // STRUCTURAL submitted-duplicate gate (operator 2026-12-24): never post a clean READY for a finding
+    // already submitted to Apple. submitted_surfaces.json is a projection whose tokens diverge from package
+    // slugs, so an exact auto-match is impossible for the divergent-identity case (ContainerMigration /
+    // OE11044868891238 shipped a false READY exactly this way). Ask the Go SSOT matcher (package-dup-check)
+    // whether this package's component appears in the submitted ledger; if so, WARN with the ticket(s) for
+    // human confirmation instead of a clean READY -- never auto-suppressed (a distinct variant is possible).
+    // Addendum packages are intentionally linked to a sent ticket, so they are exempt.
+    const dupTickets = readyStatus === "addendum-ready" ? [] : packageSubmittedDupTickets(target);
+    if (dupTickets.length) {
+      const warnFresh = rec.status !== "submitted-duplicate-warn";
+      if (warnFresh || first || now - last >= PACKAGE_READY_REMINDER_SEC) {
+        const tix = dupTickets.map((t) => "`" + t + "`").join(", ");
+        const text = `:warning: *POSSIBLE DUPLICATE — CONFIRM BEFORE SENDING* — \`${name}\`\nStatus: NOT auto-ready — this package's component matches a finding already submitted to Apple (${tix}).\nWhy: it may already be covered by that ticket; the submitted ledger can't prove same-bug (identity diverged), so this needs your eyes.\nConfirm: if it IS that ticket, mark sent → \`./bin/appleworm-mem package-status -dir ${target} -status sent -note ${dupTickets[0]}\`. If it's a DISTINCT variant, send it — it stops warning once recorded.`;
+        const result = await postSlack(text, data, new Set([...args, "--force-slack"]));
+        console.error(`[package-ready] ${name}: submitted-duplicate-warn (${dupTickets.join(",")}) -> WARN: ${result}`);
+        if (result === "slack-ok") {
+          notified[name] = { status: "submitted-duplicate-warn", first_notified_unix: Number(rec.first_notified_unix || now), last_notified_unix: now, reminders: Number(rec.reminders || 0) + (first ? 0 : 1) };
+          changed = true;
+        }
+      }
+      continue;
+    }
+
+    const due = first || now - last >= PACKAGE_READY_REMINDER_SEC || rec.status === "evidence-unreconciled" || rec.status === "submitted-duplicate-warn";
     if (!due) continue;
     const addendumReady = readyStatus === "addendum-ready";
     const ticket = addendumReady ? (String(row.ticket || "").trim() || baseTicketForRow(row)) : "";
@@ -1959,7 +1996,7 @@ async function main() {
   }
 }
 
-export { packageEvidenceUnreconciledRows };
+export { packageEvidenceUnreconciledRows, packageSubmittedDupTickets };
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   main().catch((e) => {

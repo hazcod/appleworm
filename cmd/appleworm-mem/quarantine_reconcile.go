@@ -21,7 +21,7 @@ var quarantineDuplicateCanonicalRefs = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsuperseded\b.*\bcanonical\s+package\s+submissions/((?:\d{10})-[^\s\n]+)`),
 }
 
-var submissionIDRe = regexp.MustCompile(`178\d{7}`)
+var submissionIDRe = regexp.MustCompile(`17\d{8}`)
 
 // packageStatusReasonQuarantineTwinTerminal marks a LIVE submissions/<id>-<slug>/ directory whose
 // same-id quarantined twin carries a terminal structured cause. Quarantine MOVES the artifact, so

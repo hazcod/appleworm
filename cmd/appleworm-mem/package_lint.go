@@ -245,6 +245,9 @@ func packageDoctorSweepSubmissions(root string) packageDoctorSweepResult {
 		result.ScanUnavailable = fmt.Sprintf("%s: %v", root, err)
 		return result
 	}
+	for _, a := range packageReconcileSubmittedDuplicates(root) {
+		result.AutoResolved = append(result.AutoResolved, a)
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == "quarantine" {
 			continue

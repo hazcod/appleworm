@@ -295,26 +295,38 @@ func IsSubmittedSurface(r AttemptResult) bool {
 // a submitted-surface ledger entry. This is intentionally narrower than IsSubmittedSurface: it is
 // for discovery queues that know only the concrete component, before a new strategy or primitive
 // exists. Matching whole normalized tokens avoids substring collisions between sibling services.
-func IsSubmittedComponent(component string) bool {
+func SubmittedComponentMatches(component string) []StandingProtectionEntry {
 	want := tokenizeSurfaceStrategy(filepath.Base(strings.TrimSpace(component)))
 	if len(want) == 0 {
-		return false
+		return nil
 	}
 	wants := [][]string{want}
 	if len(want) > 2 && want[0] == "com" && want[1] == "apple" {
 		wants = append(wants, want[2:])
 	}
+	var out []StandingProtectionEntry
 	for _, entry := range submittedSurfaceEntries() {
-		for _, identity := range []string{entry.Token, entry.Component, entry.Surface} {
-			hay := tokenizeSurfaceStrategy(identity)
-			for _, candidate := range wants {
-				if tokenSequenceContains(hay, candidate) {
-					return true
-				}
+		if standingEntryMatchesComponent(entry, wants) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func standingEntryMatchesComponent(entry StandingProtectionEntry, wants [][]string) bool {
+	for _, identity := range []string{entry.Token, entry.Component, entry.Surface} {
+		hay := tokenizeSurfaceStrategy(identity)
+		for _, candidate := range wants {
+			if tokenSequenceContains(hay, candidate) {
+				return true
 			}
 		}
 	}
 	return false
+}
+
+func IsSubmittedComponent(component string) bool {
+	return len(SubmittedComponentMatches(component)) > 0
 }
 
 func submittedSurfaceStructuredMatch(r AttemptResult, entry StandingProtectionEntry) bool {

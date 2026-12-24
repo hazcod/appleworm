@@ -3885,7 +3885,7 @@ func stopRunningAPPLEWORMVMs(tart func(int, ...string) (string, error)) string {
 		inv := parseTartFleetInventory(out)
 		var names []string
 		for _, name := range inv.Running {
-			if strings.HasPrefix(name, "appleworm-") {
+			if strings.HasPrefix(name, "appleworm-") && !strings.HasPrefix(name, "appleworm-refresh-") {
 				names = append(names, name)
 			}
 		}

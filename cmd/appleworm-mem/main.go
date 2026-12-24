@@ -272,6 +272,8 @@ func main() {
 		cmdQuarantineReconcile(os.Args[2:])
 	case "package-quarantine-repair":
 		cmdPackageQuarantineRepair(os.Args[2:])
+	case "package-dup-check":
+		cmdPackageDupCheck(os.Args[2:])
 	case "package-status":
 		cmdPackageStatus(os.Args[2:])
 	case "disk":
