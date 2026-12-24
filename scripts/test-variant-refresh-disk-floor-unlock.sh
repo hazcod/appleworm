@@ -139,6 +139,17 @@ grep -q "COMPONENT_EXTRACT_DEFER: old 23F84 free 20GB below extract temp floor 3
   cat "$TMP/temp-floor.out" >&2
   exit 1
 }
+
+grep -q "MATERIALIZE_PAIR_DEFER: pair 23F84->23G71 free 20GB below extract temp floor 32GB" "$TMP/temp-floor.out" || {
+  echo "variant-materialize was not gated by the IPSW temp extraction floor (the 2026-12-24 leak path)" >&2
+  cat "$TMP/temp-floor.out" >&2
+  exit 1
+}
+[ ! -s "$TMP/materialize.calls" ] || {
+  echo "temp floor still attempted variant-materialize dyld extraction (leak path)" >&2
+  cat "$TMP/temp-floor.out" >&2
+  exit 1
+}
 [ ! -s "$TMP/ipsw.calls" ] || {
   echo "temp floor still attempted IPSW extraction" >&2
   cat "$TMP/temp-floor.out" >&2

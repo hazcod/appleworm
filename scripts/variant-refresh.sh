@@ -790,17 +790,32 @@ materialize_pair_inputs() {
   local rc=0
 
   if [ "$old_kind" = "ipsw" ] || [ "$new_kind" = "ipsw" ]; then
-    MATERIALIZE_ARGS=(variant-materialize -old "$old_ver" -old-build "$old_build" -new "$new_ver" -new-build "$new_build" -platform "$PLATFORM")
-    append_materialize_args old "$old_kind" "$old_file"
-    append_materialize_args new "$new_kind" "$new_file"
-    MATERIALIZE_ARGS+=(-work-dir "$WORKDIR" -min-free-gb "$MIN_FREE_RAM_GB" -max-rss-gb "$MAX_RSS_GB" -timeout "$MATERIALIZE_TIMEOUT" -deadline "$MATERIALIZE_DEADLINE")
-    log "MATERIALIZE_PAIR: ${old_ver}(${old_build})[$old_kind] -> ${new_ver}(${new_build})[$new_kind]"
-    if "$MEM" "${MATERIALIZE_ARGS[@]}" >> "$ROOT/logs/variant-refresh.log" 2>&1; then
-      log "MATERIALIZE_PAIR_DONE: ${PLATFORM} ${old_build}->${new_build}"
+    # Pre-flight the dyld extraction the same way the component/app-bundle extracts below are gated:
+    # variant-materialize runs `ipsw extract --dyld`, needing ~ipsw_size+overhead scratch; attempting
+    # it below that floor fails rc=1 and LEAKS the partial extract into TMPDIR, and the diff loop
+    # re-attempts the pair (2026-12-24: 56 failed retries drained free 74->16G before host_reaper
+    # caught up). DEFER instead, then fall through to the component extracts, which enforce the same
+    # floor. Gate on the larger ipsw input so a two-input extract is covered by the shared overhead.
+    local mf_file="$old_file"
+    [ "$old_kind" = "ipsw" ] || mf_file="$new_file"
+    if [ "$old_kind" = "ipsw" ] && [ "$new_kind" = "ipsw" ] && [ "$(ceil_file_gb "$new_file")" -gt "$(ceil_file_gb "$old_file")" ]; then
+      mf_file="$new_file"
+    fi
+    if ! extract_disk_floor_ok "MATERIALIZE_PAIR" "pair" "${old_build}->${new_build}" "$(free_disk_gb)" "$mf_file"; then
+      rc=1
     else
-      rc=$?
-      log "WARN: ${PLATFORM} variant-materialize exited rc=${rc} for pair ${old_build}->${new_build}; diff loop will retry the exact pair."
-      return 1
+      MATERIALIZE_ARGS=(variant-materialize -old "$old_ver" -old-build "$old_build" -new "$new_ver" -new-build "$new_build" -platform "$PLATFORM")
+      append_materialize_args old "$old_kind" "$old_file"
+      append_materialize_args new "$new_kind" "$new_file"
+      MATERIALIZE_ARGS+=(-work-dir "$WORKDIR" -min-free-gb "$MIN_FREE_RAM_GB" -max-rss-gb "$MAX_RSS_GB" -timeout "$MATERIALIZE_TIMEOUT" -deadline "$MATERIALIZE_DEADLINE")
+      log "MATERIALIZE_PAIR: ${old_ver}(${old_build})[$old_kind] -> ${new_ver}(${new_build})[$new_kind]"
+      if "$MEM" "${MATERIALIZE_ARGS[@]}" >> "$ROOT/logs/variant-refresh.log" 2>&1; then
+        log "MATERIALIZE_PAIR_DONE: ${PLATFORM} ${old_build}->${new_build}"
+      else
+        rc=$?
+        log "WARN: ${PLATFORM} variant-materialize exited rc=${rc} for pair ${old_build}->${new_build}; diff loop will retry the exact pair."
+        return 1
+      fi
     fi
   else
     log "MATERIALIZE_PAIR_SKIP: ${old_build}->${new_build} already cache-backed"

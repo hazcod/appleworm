@@ -949,7 +949,22 @@ func AnnotateConversionPlansWithGapDemand(plans []ChainConversionPlan, escs map[
 		to      string
 	}
 	byTransition := map[string]demand{}
+	byConversion := map[string]demand{}
 	for _, g := range gaps {
+		if g.Kind == ChainConversionRung || g.Kind == ChainConversionCapability {
+			from, to, pos, ok := parseGapConvert(g.Convert)
+			if !ok {
+				continue
+			}
+			key := g.Kind + "|" + from + "|" + to + "|" + pos
+			d := byConversion[key]
+			d.ev += g.EV
+			d.blocked += g.BlockedChains
+			d.from = from
+			d.to = to
+			byConversion[key] = d
+			continue
+		}
 		key := string(g.From) + ">" + string(g.To)
 		d := byTransition[key]
 		d.ev += g.EV
@@ -967,6 +982,19 @@ func AnnotateConversionPlansWithGapDemand(plans []ChainConversionPlan, escs map[
 	out := make([]ChainConversionPlan, len(plans))
 	copy(out, plans)
 	for i := range out {
+		// A conversion plan's direct demand is the typed conversion gap it resolves
+		// (e.g. register-control -> pc-control/code-exec @ kernel), not just the lead's
+		// Requires -> Grants position transition.
+		if out[i].Kind == ChainConversionRung || out[i].Kind == ChainConversionCapability {
+			key := out[i].Kind + "|" + out[i].From + "|" + out[i].To + "|" + string(out[i].Position)
+			if d, ok := byConversion[key]; ok && d.ev > 0 {
+				out[i].GapEV = d.ev
+				out[i].GapBlocked = d.blocked
+				out[i].GapFrom = d.from
+				out[i].GapTo = d.to
+				continue
+			}
+		}
 		e, ok := byKey[out[i].LeadKey]
 		if !ok {
 			e, ok = byKey[LeadRoutingIdentity(out[i].LeadKey)]

@@ -339,3 +339,30 @@ func TestGapFillConversionPlans(t *testing.T) {
 		t.Fatalf("orphan lead plan wrong: %+v", got2)
 	}
 }
+
+func TestAnnotateConversionPlansWithGapDemandMatchesConversionGap(t *testing.T) {
+	plans := []ChainConversionPlan{
+		{LeadKey: "kernel-register", Kind: ChainConversionRung, From: "register-control",
+			To: "pc-control/code-exec", Position: PositionKernel, EVGain: 3.0},
+		{LeadKey: "kernel-read", Kind: ChainConversionRung, From: "arbitrary-read",
+			To: "pc-control/code-exec", Position: PositionKernel, EVGain: 1.0},
+	}
+	escs := map[string]Escalation{
+		"kernel-register": {LeadKey: "kernel-register", Requires: PositionUID501, Grants: PositionKernel, GrantRung: "register-control"},
+		"kernel-read":     {LeadKey: "kernel-read", Requires: PositionUID501, Grants: PositionKernel, GrantRung: "arbitrary-read"},
+	}
+	gaps := []ChainGap{
+		{From: PositionKernel, To: PositionKernel, Kind: ChainConversionRung,
+			Convert: "register-control -> pc-control/code-exec @ kernel", EV: 84.2, BlockedChains: 33},
+		{From: PositionUID501, To: PositionKernel, EV: 11.35, BlockedChains: 8},
+	}
+	got := AnnotateConversionPlansWithGapDemand(plans, escs, gaps)
+	if got[0].GapEV != 84.2 || got[0].GapBlocked != 33 ||
+		got[0].GapFrom != "register-control" || got[0].GapTo != "pc-control/code-exec" {
+		t.Fatalf("conversion gap demand not attached: %+v", got[0])
+	}
+	if got[1].GapEV != 11.35 || got[1].GapBlocked != 8 ||
+		got[1].GapFrom != string(PositionUID501) || got[1].GapTo != string(PositionKernel) {
+		t.Fatalf("position gap fallback not attached: %+v", got[1])
+	}
+}
