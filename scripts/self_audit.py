@@ -4193,27 +4193,30 @@ def self_audit_flap_lines(st, new_alerts, recovered, ts):
 
 
 def latest_cycle():
-    path = os.path.join(ROOT, "hunt.log")
     pattern = re.compile(r"hunt cycle (\d+)")
-    try:
-        with open(path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            pos = fh.tell()
-            carry = b""
-            chunk_size = 1024 * 1024
-            while pos > 0:
-                read_size = min(chunk_size, pos)
-                pos -= read_size
-                fh.seek(pos)
-                # Active child output can push the cycle header far behind a small shell tail.
-                block = fh.read(read_size).replace(b"\x00", b"") + carry
-                text = block.decode("utf-8", "ignore")
-                matches = pattern.findall(text)
-                if matches:
-                    return int(matches[-1])
-                carry = block[:128]
-    except Exception:
-        return -1
+    # Prefer the live launchd stdout log (logs/hunt.log) the hunter actually writes; the
+    # repo-root hunt.log is a vestigial sink from an older launchd config and can lack
+    # current cycle headers, so it is only a fallback.
+    for path in (os.path.join(ROOT, "logs", "hunt.log"), os.path.join(ROOT, "hunt.log")):
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                pos = fh.tell()
+                carry = b""
+                chunk_size = 1024 * 1024
+                while pos > 0:
+                    read_size = min(chunk_size, pos)
+                    pos -= read_size
+                    fh.seek(pos)
+                    # Active child output can push the cycle header far behind a small shell tail.
+                    block = fh.read(read_size).replace(b"\x00", b"") + carry
+                    text = block.decode("utf-8", "ignore")
+                    matches = pattern.findall(text)
+                    if matches:
+                        return int(matches[-1])
+                    carry = block[:128]
+        except Exception:
+            continue
     return -1
 
 
@@ -5027,6 +5030,16 @@ def mtime_age_min(path):
         return (now() - int(os.path.getmtime(path))) / 60.0
     except Exception:
         return 1e9
+
+
+def huntlog_live_age():
+    # The hunter writes logs/hunt.log (launchd stdout); the repo-root hunt.log is a vestigial
+    # sink from an older launchd config that can sit stale across restarts. Use the freshest of
+    # the two so a stale sink never forces a false cycle-progress stall. Default-open liveness.
+    return min(
+        mtime_age_min(os.path.join(ROOT, "logs", "hunt.log")),
+        mtime_age_min(os.path.join(ROOT, "hunt.log")),
+    )
 
 
 def disk_free_gb():
@@ -7577,7 +7590,7 @@ def audit():
     cyc = latest_cycle()
     prev_cyc = st.get("cycle", -1)
     stall = st.get("cycle_stall", 0)
-    huntlog_age = mtime_age_min(os.path.join(ROOT, "hunt.log"))
+    huntlog_age = huntlog_live_age()
     active_hunter_work = hunter_active_child_work() if runner_process_live else []
     if locally_disabled:
         stall = 0

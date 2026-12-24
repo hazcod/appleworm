@@ -7840,3 +7840,39 @@ if __name__ == "__main__":
                     monkeypatch.undo()
                 if tmpdir is not None:
                     tmpdir.cleanup()
+
+
+def test_latest_cycle_prefers_live_logs_hunt_log_over_stale_root(tmp_path):
+    mod = load_self_audit()
+    mod.ROOT = str(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "hunt.log").write_text(
+        "=== hunt cycle 40 start ===\n=== hunt cycle 42 start ===\nactive output\n"
+    )
+    # Stale repo-root sink with an OLD cycle header must not win over the live log.
+    (tmp_path / "hunt.log").write_text("=== hunt cycle 9 start ===\nstale sink\n")
+    assert mod.latest_cycle() == 42
+
+
+def test_latest_cycle_falls_back_to_root_when_live_log_absent(tmp_path):
+    mod = load_self_audit()
+    mod.ROOT = str(tmp_path)
+    (tmp_path / "hunt.log").write_text("=== hunt cycle 7 start ===\n")
+    assert mod.latest_cycle() == 7
+
+
+def test_huntlog_live_age_uses_freshest_of_live_and_stale_root(tmp_path):
+    mod = load_self_audit()
+    mod.ROOT = str(tmp_path)
+    (tmp_path / "logs").mkdir()
+    live = tmp_path / "logs" / "hunt.log"
+    root = tmp_path / "hunt.log"
+    live.write_text("hunt cycle 42\n")
+    root.write_text("stale\n")
+    old = time.time() - 900 * 60
+    os.utime(str(root), (old, old))
+    # Live log is fresh, root sink is 900m stale -> freshest wins, no false stall.
+    assert mod.huntlog_live_age() < 5
+    # When BOTH are stale, the age reflects the stall so a genuine stall still fires.
+    os.utime(str(live), (old, old))
+    assert mod.huntlog_live_age() > 800

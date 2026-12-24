@@ -1780,8 +1780,10 @@ async function notifyPackageReady(data, args = new Set()) {
     const defaultNext = `./bin/appleworm-mem package-status -dir ${target} -status sent -note OE...`;
     const next = row.next_command || (row.kind === QUEUE_KIND.PACKAGE_READY ? defaultNext : row.next || defaultNext);
     const readyStatus = OPERATOR_READY_PACKAGE_STATUSES.has(String(row.status || "")) ? row.status : "submit-ready";
-    const reminder = first ? "" : `\nReminder: still ${readyStatus} after ${Math.round(PACKAGE_READY_REMINDER_SEC / 3600)}h.`;
-    const text = `:rotating_light: *PACKAGE READY* — \`${name}\`\nStatus: \`${readyStatus}\`${row.base_package ? ` (addendum to sent \`${row.base_package}\`)` : ""}, \`package-lint\` OK, and full package queue clear. Upload to Apple, then mark it sent:\n\`${next}\`${reminder}`;
+    const reminder = first ? "" : `\nReminder: still waiting after ${Math.round(PACKAGE_READY_REMINDER_SEC / 3600)}h.`;
+    const addendum = row.base_package ? ` (addendum to a report you've already sent)` : "";
+    const zipPath = `${target}/${name}_submission.zip`;
+    const text = `:rotating_light: *READY TO SEND* — \`${name}\`${addendum}\nStatus: ready to send to Apple now.\nWhy: it passed every automated check and nothing else is blocking it.\nZIP to upload: \`${zipPath}\`\nNext: upload that ZIP to Apple, then mark it sent → \`${next}\`${reminder}`;
     const result = await postSlack(text, data, new Set([...args, "--force-slack"]));
     console.error(`[package-ready] ${name}: ${result}`);
     if (result === "slack-ok") {
@@ -1826,10 +1828,10 @@ async function notifyHumanActionRequired(data, args = new Set()) {
     const due = first || now - last >= PACKAGE_READY_REMINDER_SEC;
     if (!due) continue;
     const target = String(row.target || path.join("submissions", name));
-    const lint = row.lint_ok === false ? " (package-lint NOT clean — fix or override)" : "";
-    const reminder = first ? "" : `\nReminder: still \`${row.status}\` after ${Math.round(PACKAGE_READY_REMINDER_SEC / 3600)}h — no operator action yet.`;
-    const note = row.note ? `\n${row.note}` : "";
-    const text = `:warning: *HUMAN ACTION REQUIRED* — \`${name}\`\nStatus: \`${row.status}\`${lint}. The loop finished packaging; a human must red-team (real boundary vs by-design/dup) and upload it — it will NOT auto-submit.${note}\nReview: \`${target}\` · then set \`submit-ready\`, \`hold\`, or \`suppressed\` with a reason.${reminder}`;
+    const lint = row.lint_ok === false ? "\nNote: package-lint is NOT clean yet — fix or override." : "";
+    const reminder = first ? "" : `\nReminder: still waiting after ${Math.round(PACKAGE_READY_REMINDER_SEC / 3600)}h — no decision yet.`;
+    const detail = row.note ? `\nDetail: ${clip(String(row.note).trim(), 240)}` : "";
+    const text = `:warning: *NEEDS YOUR REVIEW* — \`${name}\`\nStatus: packaged and waiting on you — it won't be sent automatically.\nWhy: a person has to confirm this is a real, non-duplicate bug and decide whether it's worth sending to Apple.\nNext: open \`${target}\`, then mark it \`submit-ready\`, \`hold\`, or \`suppressed\` (say why).${detail}${lint}${reminder}`;
     const result = await postSlack(text, data, new Set([...args, "--force-slack"]));
     console.error(`[human-action] ${name} (${row.status}): ${result}`);
     if (result === "slack-ok") {

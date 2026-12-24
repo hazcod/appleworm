@@ -4417,7 +4417,7 @@ function packageReadinessPresentation(statusInfo) {
       return { action: "TRIAGE-READY - human review", emoji: ":large_green_circle:", next: "red-team package, then decide submit-ready, sent, or hold" };
     }
     case "gated-review":
-      return { action: "GATED PACKAGE - human decision needed", emoji: ":yellow_circle:", next: "resolve named gate or leave held" };
+      return { action: "NEEDS YOUR DECISION", emoji: ":yellow_circle:", next: "review the package, then set submit-ready, hold, or suppressed (with a reason)" };
     case "sent":
       return { action: "SENT - no reminder", emoji: ":white_check_mark:", next: "record Apple ticket/verdict when available", silent: true };
     case "duplicate-sent":
