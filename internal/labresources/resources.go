@@ -344,6 +344,26 @@ func liveHostMacOSVersionBuild() (string, string, error) {
 	return version, build, nil
 }
 
+// HostMacOSVersion returns the live host macOS product version (env-pinnable
+// via EnvHostVersion for tests), or "" when sw_vers fails.
+func HostMacOSVersion() string {
+	version, _, err := liveHostMacOSVersionBuild()
+	if err != nil {
+		return ""
+	}
+	return version
+}
+
+// HostBuild returns the live host macOS build (env-pinnable via EnvHostBuild
+// for tests), or "" when sw_vers fails.
+func HostBuild() string {
+	_, build, err := liveHostMacOSVersionBuild()
+	if err != nil {
+		return ""
+	}
+	return build
+}
+
 func commandOutputTrim(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).Output()
 	return strings.TrimSpace(string(out)), err

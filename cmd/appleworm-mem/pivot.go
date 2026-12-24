@@ -14,7 +14,10 @@ import (
 // `pivot record` promotes an entry.
 
 func chainContextNow() (string, learning.ChainContext) {
-	build := learning.CurrentHostBuild()
+	// The chain composer's TargetBuild is the newest build an artifact must match.
+	// Per beta=max-payout (CLAUDE.md) that is the latest beta staged ahead of a
+	// lagging host as a SIP-on Tart base, not merely the shipping host build.
+	build := learning.LatestBetaBuild()
 	return build, learning.NewChainContext(build)
 }
 
