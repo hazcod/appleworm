@@ -566,18 +566,26 @@ function toolCallsFromMessage(msg) {
 function runTool(call) {
   const name = call.name;
   const args = call.args || {};
-  switch (name) {
-    case "Read": return runRead(args);
-    case "Grep": return runGrep(args);
-    case "Glob": return runGlob(args);
-    case "Bash": return runBash(args);
-    case "Write": return runWrite(args);
-    case "Edit": return runEdit(args);
-    case "ApplewormMem": return runApplewormMem(args);
-    case "Inspect": return runInspect(args);
-    case "done": return { __control: "done", summary: String(args.summary || "") };
-    case "escalate": return { __control: "escalate", reason: String(args.reason || ""), findings: String(args.findings || "") };
-    default: return `error: unknown tool '${name}'`;
+  try {
+    switch (name) {
+      case "Read": return runRead(args);
+      case "Grep": return runGrep(args);
+      case "Glob": return runGlob(args);
+      case "Bash": return runBash(args);
+      case "Write": return runWrite(args);
+      case "Edit": return runEdit(args);
+      case "ApplewormMem": return runApplewormMem(args);
+      case "Inspect": return runInspect(args);
+      case "done": return { __control: "done", summary: String(args.summary || "") };
+      case "escalate": return { __control: "escalate", reason: String(args.reason || ""), findings: String(args.findings || "") };
+      default: return `error: unknown tool '${name}'`;
+    }
+  } catch (e) {
+    // A tool handler threw (e.g. resolveUnderRoot on a path outside the project root, or a bad arg).
+    // Return it as a tool-result ERROR so the model sees the reason and retries with a valid path/arg
+    // in the same cycle. A thrown tool error must NOT be cycle-fatal -- it was: resolveUnderRoot
+    // path-rejects propagated up and killed the whole cycle (+30s backoff), 8/155 mlx cycle errors.
+    return `error: ${String(e?.message || e)}`;
   }
 }
 

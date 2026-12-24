@@ -136,6 +136,8 @@ console.log("ok - provider-guard honors the reprobe interval, latches on dual ou
 
 // Codex recovery: providerGuard must reprobe a latched codexAuthDead/expired codexCapped on a bounded interval,
 // even while Claude is healthy (the fallback-branch probe never ran then).
-assert.match(source, /maybeProbeCodexRecovery\(env\);/, "providerGuard must call maybeProbeCodexRecovery");
-assert.match(source, /function maybeProbeCodexRecovery\([\s\S]*?CLAUDE_REPROBE_MS[\s\S]*?probeCodexHealth\(env, "guard-recovery"\)/, "codex recovery probe must be interval-bounded and use probeCodexHealth");
+// 7675b25 inlined the maybeProbeCodexRecovery wrapper into providerGuard: it now re-probes a
+// capped codex subscription directly via probeCodexHealth once the reprobe window expires.
+assert.match(source, /if \(codexCapped && !codexCapFresh\(\)\) \{\s*await probeCodexHealth\(env, "re-admission"\);/, "providerGuard must re-probe a capped codex subscription once the reprobe window expires");
+assert.match(source, /function codexCapFresh\(\)\s*\{\s*return Date\.now\(\) - lastCodexCapMs < CLAUDE_REPROBE_MS;/, "codex re-probe must be interval-bounded by CLAUDE_REPROBE_MS (codexCapFresh)");
 console.log("codex recovery reprobe contract ok");

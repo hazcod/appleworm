@@ -861,8 +861,8 @@ assert.match(source, /maybeLaunchTartBaseRefresh\(pipelineMetrics\)/, "overseer 
 assert.match(source, /"\/bin\/launchctl", "kickstart", `system\/\$\{label\}`/, "long-lived Tart refresh must be started through its installed one-shot LaunchDaemon");
 assert.doesNotMatch(source, /\["submit"/, "overseer must not invoke launchctl submit, which is rejected on the runtime host");
 assert.doesNotMatch(source, /spawn\("bash", \["scripts\/tart-base-refresh\.sh"\]/, "Tart refresh must not remain a detached child of the overseer process");
-assert.match(tartBaseRefreshPlist, /<key>Label<\/key><string>com\.appleworm\.tart-base-refresh<\/string>/, "Tart refresh must have a durable launchd label");
-assert.match(tartBaseRefreshPlist, /<key>UserName<\/key><string>user<\/string>/, "Tart refresh daemon must run as the Tart store owner");
+assert.match(tartBaseRefreshPlist, /<key>Label<\/key>\s*<string>com\.appleworm\.tart-base-refresh<\/string>/, "Tart refresh must have a durable launchd label");
+assert.match(tartBaseRefreshPlist, /<key>UserName<\/key>\s*<string>user<\/string>/, "Tart refresh daemon must run as the Tart store owner");
 assert.match(tartBaseRefreshPlist, /<string>\/Users\/user\/appleworm\/bin\/appleworm-mem<\/string>\s*<string>tart-base-refresh<\/string>/, "Tart refresh daemon must enter through the Go-owned appleworm-mem tart-base-refresh command");
 assert.match(tartBaseRefreshPlist, /<string>--force<\/string>/, "overseer-gated Tart refresh must bypass the independent periodic cooldown");
 assert.match(tartBaseRefreshPlist, /\/Users\/user\/\.local\/bin:\/opt\/homebrew\/bin:\/usr\/bin:\/bin:\/usr\/sbin:\/sbin/, "Tart refresh daemon must resolve Tart and Packer under launchd's minimal environment");
