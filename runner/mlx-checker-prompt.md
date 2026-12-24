@@ -1,14 +1,14 @@
 # MLX dual-LLM adversarial checker — prompt v1
 
 **Owner:** serving/checker lane (blastoise oMLX). **Consumer:** `runner/hunt-mlx.mjs` (peer wires the call + records the fields).
-**Model:** DeepSeek-V4.1-Flash-1214 (abliterated) served on-box at `127.0.0.1:8899` as a 2nd oMLX model. **NOT** GLM — the checker must be a different brain from the hunter (maker/checker separation).
+**Model:** DeepSeek-V4.1-Flash-1214 (abliterated) served on-box at `127.0.0.1:8900` — the SAME model the hunter uses. Per the operator's frontier-tier-self-confirm policy (CLAUDE.md MLX §) the checker is an adversarial SELF-confirm pass, NOT a distinct model (GLM retired 2026-12-24).
 **Isolation (dual-LLM, HARD):** the checker is **text-only** — NO tools, NO host access, NO file/network reads. It judges ONLY the EVIDENCE block passed in the prompt and emits ONE JSON object. It cannot act, fetch, or run anything. This is what makes an abliterated model safe here.
 **Serving params:** `temperature: 0.3`, `top_p: 0.9`, `max_tokens: 8192` (reasoning + JSON), `response_format` JSON if oMLX supports it; else the parser extracts the last `{...}` block.
 **Grounding:** every criterion below is lifted from `skills/apple-red-team/SKILL.md` (15 angles), `skills/apple-verify-gates/SKILL.md` (§0–§12), and `CLAUDE.md` Gate 0/0b/0c + severity calibration. Keep in sync via `appleworm-rulebook-eval` if those move.
 
 ## Why this lever exists (the "more correct" target)
 
-The `model_bench_runs` projection currently shows false_negative / prerequisite_overclaim / impact_overclaim / precision_after_checker = 0 for **every** backend (claude/codex/mlx) — because nothing populates them. The metric therefore measures *productivity*, not *correctness*. This checker is what makes those fields real: a free per-cycle adversarial review the metered frontier backends never run. "GLM ≥ claude/codex correctness" is demonstrated when GLM's combos carry a non-trivial `precision_after_checker` and **fewer** FN/overclaims than the frontier baseline — not merely equal productivity.
+The `model_bench_runs` projection currently shows false_negative / prerequisite_overclaim / impact_overclaim / precision_after_checker = 0 for **every** backend (claude/codex/mlx) — because nothing populates them. The metric therefore measures *productivity*, not *correctness*. This checker is what makes those fields real: a free per-cycle adversarial review the metered frontier backends never run. "MLX-hunter ≥ claude/codex correctness" is demonstrated when the hunter's combos carry a non-trivial `precision_after_checker` and **fewer** FN/overclaims than the frontier baseline — not merely equal productivity.
 
 The checker detects BOTH error directions, because folding-too-early is the base model's biggest failure (Gate 0c) and overclaiming is the program-standing killer (Gate 0):
 - **OVERCLAIM** (Gate 0 / red-team): the hunter claimed more than the evidence proves → `reject`.
@@ -113,7 +113,7 @@ Review per your rubric. Emit the JSON object only.
 
 ## Wiring notes (peer)
 
-- Call the checker once per hunt cycle, AFTER GLM emits `done`/`escalate`/a dead-wall verdict, on the finding's evidence bundle — the SAME evidence GLM cited, not a re-summary (grounding). Pass observe fields verbatim (`-primitive`, `-boundary`, `-exfil-sink`, `-impact-*`, `ORACLE_VALID`, procName, faulting instruction).
+- Call the checker once per hunt cycle, AFTER the hunter emits `done`/`escalate`/a dead-wall verdict, on the finding's evidence bundle — the SAME evidence the hunter cited, not a re-summary (grounding). Pass observe fields verbatim (`-primitive`, `-boundary`, `-exfil-sink`, `-impact-*`, `ORACLE_VALID`, procName, faulting instruction).
 - Map JSON → `ModelOutcomePayload`: `prerequisites_proven`, `prerequisite_overclaim`, `impact_proven`, `impact_overclaim`, `false_negative`, `precision_after_checker` straight through. `verdict`: admit/hold → `RecordModelAgreement` agree side; reject → disagree. A `false_negative:true` must route the lead back to the finishing lane / re-open, NOT fold.
 - The checker's `verdict:"admit"` is NOT send-authority — operator still gates the Apple send (Gate-0 artifact + SIP-on where required are unchanged).
 - Backend/model id for the checker call: use the DeepSeek dir id once symlinked into `~/omlx-models/` (must keep "1214" in the name for oMLX routing). Serving lane hands it over at that point.

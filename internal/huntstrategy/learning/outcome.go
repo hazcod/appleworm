@@ -366,11 +366,14 @@ func crashIPSNeg(evidence string) bool {
 // address above the reserved low page.
 func crashIPSProves(evidence, far string) bool {
 	p := strings.TrimSpace(evidence)
-	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "work/") && !inCrashEvidenceStore(p) {
-		// must be a persisted absolute, repo-relative work/, or durable crash-evidence store path, not
-		// prose. The store is where observe snapshots every cited crash IPS (SnapshotCrashEvidence);
-		// rejecting its repo-relative paths downgraded real victim crashes before any verdict logic ran
-		// (live 2026-12-13: 23 distinct non-harness crashes, incl. 21 controlled-write-candidates).
+	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "work/") && !strings.HasPrefix(p, "submissions/") && !inCrashEvidenceStore(p) {
+		// must be a persisted absolute, repo-relative work/ or submissions/ path, or durable
+		// crash-evidence store path, not prose. The store is where observe snapshots every cited crash
+		// IPS (SnapshotCrashEvidence); rejecting its repo-relative paths downgraded real victim crashes
+		// before any verdict logic ran (live 2026-12-13: 23 distinct non-harness crashes, incl. 21
+		// controlled-write-candidates). submissions/<pkg>/apple/evidence/*.ips is the shipped package's
+		// persisted crash artifact; rejecting it surfaced a banked SceneKitQLThumbnailExtension read as
+		// failing current gates (live 2026-12-24).
 		return false
 	}
 	kind, rep := classifyCrashArtifact(p)

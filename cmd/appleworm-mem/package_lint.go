@@ -1049,13 +1049,14 @@ var targetFlagKernelImagePaths = defaultTargetFlagKernelImagePaths
 
 func defaultTargetFlagKernelImagePaths() []string {
 	var out []string
-	if info, err := os.Stat("/System/Library/Kernels/kernel"); err == nil && !info.IsDir() {
-		out = append(out, "/System/Library/Kernels/kernel")
-	}
-	matches, _ := filepath.Glob("/System/Volumes/Preboot/*/restore/kernelcache.release*")
-	for _, m := range matches {
-		if info, err := os.Stat(m); err == nil && !info.IsDir() {
-			out = append(out, m)
+	// Direct shipping-kernel paths only. The previous filepath.Glob over
+	// /System/Volumes/Preboot/*/restore/kernelcache.release* hung in syscall.Open on the Preboot
+	// volume (live 2026-12-24: package-lint stuck >10m once a captured Target Flag triggered the
+	// uniqueness audit). /System/Library/Kernels/kernel is the shipping kernel the audit used
+	// (26C91); kernel.release.vmapple is the same kernel's release image.
+	for _, p := range []string{"/System/Library/Kernels/kernel", "/System/Library/Kernels/kernel.release.vmapple"} {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			out = append(out, p)
 		}
 	}
 	return out

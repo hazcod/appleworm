@@ -7812,36 +7812,6 @@ def test_frame_rotation_holds_prefer_memory_while_memcorrupt_starved():
     assert mod.frame_rotation_target(0, 1e9)[1] == "prefer-memory"
 
 
-if __name__ == "__main__":
-    collected = {name for name, fn in globals().items() if name.startswith("test_") and callable(fn)}
-    uncollected = sorted(_declared_test_names() - collected)
-    if uncollected:
-        raise SystemExit(
-            "test_self_audit: %d test(s) are declared after the runner and would never execute: %s\n"
-            "Move the `if __name__ == \"__main__\":` block back to the END of the file."
-            % (len(uncollected), ", ".join(uncollected))
-        )
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            kwargs = {}
-            monkeypatch = None
-            tmpdir = None
-            params = inspect.signature(fn).parameters
-            if "tmp_path" in params:
-                tmpdir = tempfile.TemporaryDirectory(prefix="appleworm-self-audit-test-")
-                kwargs["tmp_path"] = Path(tmpdir.name)
-            if "monkeypatch" in params:
-                monkeypatch = DirectMonkeyPatch()
-                kwargs["monkeypatch"] = monkeypatch
-            try:
-                fn(**kwargs)
-            finally:
-                if monkeypatch is not None:
-                    monkeypatch.undo()
-                if tmpdir is not None:
-                    tmpdir.cleanup()
-
-
 def test_latest_cycle_prefers_live_logs_hunt_log_over_stale_root(tmp_path):
     mod = load_self_audit()
     mod.ROOT = str(tmp_path)
@@ -7876,3 +7846,33 @@ def test_huntlog_live_age_uses_freshest_of_live_and_stale_root(tmp_path):
     # When BOTH are stale, the age reflects the stall so a genuine stall still fires.
     os.utime(str(live), (old, old))
     assert mod.huntlog_live_age() > 800
+
+
+if __name__ == "__main__":
+    collected = {name for name, fn in globals().items() if name.startswith("test_") and callable(fn)}
+    uncollected = sorted(_declared_test_names() - collected)
+    if uncollected:
+        raise SystemExit(
+            "test_self_audit: %d test(s) are declared after the runner and would never execute: %s\n"
+            "Move the `if __name__ == \"__main__\":` block back to the END of the file."
+            % (len(uncollected), ", ".join(uncollected))
+        )
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            kwargs = {}
+            monkeypatch = None
+            tmpdir = None
+            params = inspect.signature(fn).parameters
+            if "tmp_path" in params:
+                tmpdir = tempfile.TemporaryDirectory(prefix="appleworm-self-audit-test-")
+                kwargs["tmp_path"] = Path(tmpdir.name)
+            if "monkeypatch" in params:
+                monkeypatch = DirectMonkeyPatch()
+                kwargs["monkeypatch"] = monkeypatch
+            try:
+                fn(**kwargs)
+            finally:
+                if monkeypatch is not None:
+                    monkeypatch.undo()
+                if tmpdir is not None:
+                    tmpdir.cleanup()

@@ -101,6 +101,8 @@ var victimPositionPhrases = []struct {
 	{"imageioxpcservice", PositionUID501},
 	{"iwork.qlgenerator", PositionUID501},
 	{"quicklook preview generator", PositionUID501},
+	{"documentrevisions", PositionUID501},
+	{"revision store", PositionUID501},
 	{"scopedbookmarkagent", PositionUID501},
 	{"photolibraryd", PositionUID501},
 	{"calaccessd", PositionUID501},

@@ -8,6 +8,7 @@ set -euo pipefail
 ROOT="$HOME/appleworm"
 LA="$HOME/Library/LaunchAgents"
 UID_N="$(id -u)"
+USER_N="$(id -un)"
 mkdir -p "$LA" "$ROOT/data/learning/mlx-hunt"
 
 # Hunter: finite CYCLES per process (re-preflights the peer MLX server + re-derives the served model id
@@ -114,6 +115,75 @@ launchctl bootstrap "gui/$UID_N" "$LA/com.appleworm.selfaudit.plist"
 launchctl enable "gui/$UID_N/com.appleworm.selfaudit"
 launchctl kickstart -k "gui/$UID_N/com.appleworm.selfaudit"
 echo "[loop-install] com.appleworm.selfaudit installed + started (25m interval)."
+
+# Host reaper: persistent reclaim loop (orphans, work dirs, caches, cores, IPSW temp).
+# gui/501 agent form (no sudo on the SIP-on runtime host) -- loses only root-orphan SIGKILL vs the
+# com.appleworm.host-reaper LaunchDaemon in scripts/; installed here so a fresh enablement bootstraps it.
+cat > "$LA/com.appleworm.host-reaper.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.appleworm.host-reaper</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>$ROOT/scripts/host_reaper.py</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>$HOME</string>
+    <key>APPLEWORM_ROOT</key><string>$ROOT</string>
+    <key>APPLEWORM_LAB_RESOURCES_CONFIG</key><string>$ROOT/config/lab-resources.yaml</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$ROOT/logs/host-reaper.launchd.log</string>
+  <key>StandardErrorPath</key><string>$ROOT/logs/host-reaper.launchd.log</string>
+  <key>WorkingDirectory</key><string>$ROOT</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$UID_N/com.appleworm.host-reaper" 2>/dev/null || true
+launchctl bootstrap "gui/$UID_N" "$LA/com.appleworm.host-reaper.plist"
+launchctl enable "gui/$UID_N/com.appleworm.host-reaper"
+launchctl kickstart -k "gui/$UID_N/com.appleworm.host-reaper"
+echo "[loop-install] com.appleworm.host-reaper installed + started (reclaim loop)."
+
+# Tart base refresh: rebuilds the SIP-on Tart base when the host-exact one is absent (--if-base-absent).
+# Hourly; NO RunAtLoad (a heavy build must not fire at install). The disk floor is single-sourced in
+# scripts/tart-base-refresh.sh (APPLEWORM_TART_BASE_REFRESH_MIN_FREE_GB default 100) -- do NOT set it here.
+cat > "$LA/com.appleworm.tart-base-refresh.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.appleworm.tart-base-refresh</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$ROOT/bin/appleworm-mem</string>
+    <string>tart-base-refresh</string>
+    <string>--force</string>
+    <string>--if-base-absent</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>$HOME</string>
+    <key>USER</key><string>$USER_N</string>
+    <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>StandardOutPath</key><string>$ROOT/logs/tart-base-refresh.launchd.out</string>
+  <key>StandardErrorPath</key><string>$ROOT/logs/tart-base-refresh.launchd.err</string>
+  <key>WorkingDirectory</key><string>$ROOT</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$UID_N/com.appleworm.tart-base-refresh" 2>/dev/null || true
+launchctl bootstrap "gui/$UID_N" "$LA/com.appleworm.tart-base-refresh.plist"
+launchctl enable "gui/$UID_N/com.appleworm.tart-base-refresh"
+echo "[loop-install] com.appleworm.tart-base-refresh installed (hourly --if-base-absent; not kickstarted)."
 
 echo "--- loaded appleworm jobs ---"
 launchctl list | grep -i appleworm || true

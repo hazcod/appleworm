@@ -66,6 +66,9 @@ const PROMPT_MEM_MAX = positiveInt(process.env.APPLEWORM_PROMPT_MEM_MAX, 4000);
 // returns an empty message; Qwen3-Coder-30B-A3B-Instruct-3bit works. Default to
 // the quality profile for hunt cycles; advisory/ondemand work can stay on fast.
 const MLX_HUNT_PROFILE = process.env.APPLEWORM_MLX_HUNT_PROFILE || "quality";
+// Latest-beta SIP-on verify-vm base; exported by scripts/appleworm-mlx-only.sh via
+// scripts/latest-sipon-base.sh (SSOT). The literal is only the direct-invocation fallback.
+const SIPON_BASE = process.env.APPLEWORM_SIPON_BASE || "macos-27.4-26d5036l-sipon";
 // Keep tool results short; the 30B model is slow and long histories bloat prompts.
 const TOOL_OUT_CAP = positiveInt(process.env.APPLEWORM_MLX_TOOL_CAP, 1500);
 const BASH_TIMEOUT_MS = positiveInt(process.env.APPLEWORM_MLX_BASH_TIMEOUT_MS, 120000);
@@ -878,7 +881,7 @@ async function cycle(i, userPrompt) {
     : builtPrompt;
   const model = localLLMModel(MLX_HUNT_PROFILE);
   const actionPlan = `ACTION PLAN — you have ${MAX_TURNS} turns. Advance one step per turn:
-0. Read the top conversion work: ApplewormMem chain conversions -compact -n 10 (or chain candidates -json -n 10). Prefer a conversion-pressure row / proven link that must move to a higher rung or capability over minting new breadth. Each plan may carry blocked=<typed lease blocker> (e.g. escalation-resource-blocker subtype=tart-vm or lab-base-absent) and/or busy=true (the lead is already leased by another worker); pick the first plan WITHOUT blocked= and WITHOUT busy=true and lease it. Kernel conversions with no blocked= are RUNNABLE via verify-vm -base macos-27.4-26d5036l-sipon (the beta base is present; the doctor Tart VM health FAIL is about host-exact bases, not the beta base) — do NOT pivot away from kernel plans unless verify-vm actually fails. ALWAYS pass -base macos-27.4-26d5036l-sipon to verify-vm: the default host-exact base macos-27.3.1-26c91-sipon is missing. If a kernel plan is blocked=escalation-stale-cooldown, clear it with observe -lead <key> -pre-target-blocked=false -evidence <artifact> or claim it with lease -override-new-method (new method/input), then run verify-vm -base macos-27.4-26d5036l-sipon. If the top plans are busy=true or blocked=, pivot to the top USERLAND plan: ApplewormMem chain conversions -compact -n 10 -position uid501-unsandboxed (or -position other-uid-daemon / root / app-sandbox), which can run on-host. If every plan is busy=true or blocked=, widen to -n 20 and the remaining positions, then take the highest-EV conversion-pressure row from yield-plan next -n 10 (plain output; -compact is not a flag) that is not leased.
+0. Read the top conversion work: ApplewormMem chain conversions -compact -n 10 (or chain candidates -json -n 10). Prefer a conversion-pressure row / proven link that must move to a higher rung or capability over minting new breadth. Each plan may carry blocked=<typed lease blocker> (e.g. escalation-resource-blocker subtype=tart-vm or lab-base-absent) and/or busy=true (the lead is already leased by another worker); pick the first plan WITHOUT blocked= and WITHOUT busy=true and lease it. Kernel conversions with no blocked= are RUNNABLE via verify-vm -base ${SIPON_BASE} (the beta base is present; the doctor Tart VM health FAIL is about host-exact bases, not the beta base) — do NOT pivot away from kernel plans unless verify-vm actually fails. ALWAYS pass -base ${SIPON_BASE} to verify-vm: the default host-exact base macos-27.3.1-26c91-sipon is missing. If a kernel plan is blocked=escalation-stale-cooldown, clear it with observe -lead <key> -pre-target-blocked=false -evidence <artifact> or claim it with lease -override-new-method (new method/input), then run verify-vm -base ${SIPON_BASE}. If the top plans are busy=true or blocked=, pivot to the top USERLAND plan: ApplewormMem chain conversions -compact -n 10 -position uid501-unsandboxed (or -position other-uid-daemon / root / app-sandbox), which can run on-host. If every plan is busy=true or blocked=, widen to -n 20 and the remaining positions, then take the highest-EV conversion-pressure row from yield-plan next -n 10 (plain output; -compact is not a flag) that is not leased.
 1. Lease a lead: ApplewormMem lease -key <slug> -surface <S> -strategy <strat> -class <cls> -method <method> -location <binary:function>
 2. Read ONE skill file that matches the lead's surface (for escalation: crash-to-controlled-primitive, pac-dataonly-escalation, kernel-groom-matrix, mie-bypass, info-leak-aslr, appleworm-exploit-pattern-templates, apple-target-flags).
 3. Run a bounded PoC or verification (Bash or ApplewormMem verify-gate / verify-vm).
@@ -1291,7 +1294,7 @@ GATE-0: a finding needs a runtime artifact (crash .ips, FAR, dtrace, FLAG_CAPTUR
           duration_ms: Date.now() - cycleStartedMs,
           provider_no_work: false,
           killed: false,
-          note: "MLX (GLM) hunter-cycle telemetry for model-bench eval; observational, not Gate-0 proof.",
+          note: "MLX (DeepSeek) hunter-cycle telemetry for model-bench eval; observational, not Gate-0 proof.",
           // Checker fields LAST so DeepSeek's verdict overrides the productivity-derived placeholders
           // (prerequisites_proven/impact_proven); absent entirely when the checker did not run.
           ...checkerFields,

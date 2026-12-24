@@ -540,10 +540,23 @@ function displayQueueSnapshotFromPipeline(pipeline = {}, n = 8) {
 function statusDisplayQueueSnapshot(pipeline = {}, n = 8) {
   const embedded = displayQueueSnapshotFromPipeline(pipeline, n);
   if (pipeline?.status_snapshot_stale) {
+    const reason = pipeline.status_snapshot_stale_reason
+      ? `stale pipeline snapshot: ${pipeline.status_snapshot_stale_reason}`
+      : "stale pipeline snapshot";
+    // Prefer a fresh yield-plan next snapshot even when the stale pipeline carries embedded rows:
+    // the stale rows hid package-ready cards (handoff unavailable) and the operator never saw the
+    // addendum-ready card (live 2026-12-24). Fall back to the embedded rows only if the fresh
+    // snapshot fails.
+    const fallback = yieldQueueSnapshot({ autonomous: true, n, timeout: YIELD_QUEUE_TIMEOUT_MS });
+    if (fallback.ok) {
+      return {
+        ...fallback,
+        source: "yield-plan-fallback-stale-pipeline",
+        fallback_reason: reason,
+        stale_pipeline_display_count: embedded.rows.length,
+      };
+    }
     if (embedded.ok || embedded.rows.length) {
-      const reason = pipeline.status_snapshot_stale_reason
-        ? `stale pipeline snapshot: ${pipeline.status_snapshot_stale_reason}`
-        : "stale pipeline snapshot";
       return {
         ...embedded,
         ok: false,
@@ -553,13 +566,10 @@ function statusDisplayQueueSnapshot(pipeline = {}, n = 8) {
         stale_pipeline_display_count: embedded.rows.length,
       };
     }
-    const fallback = yieldQueueSnapshot({ autonomous: true, n, timeout: STATUS_DISPLAY_QUEUE_TIMEOUT_MS });
     return {
       ...fallback,
       source: "yield-plan-fallback-stale-pipeline",
-      fallback_reason: pipeline.status_snapshot_stale_reason
-        ? `stale pipeline snapshot: ${pipeline.status_snapshot_stale_reason}`
-        : "stale pipeline snapshot",
+      fallback_reason: reason,
       stale_pipeline_display_count: embedded.rows.length,
     };
   }
@@ -605,6 +615,12 @@ function compactStatusPipeline(pipeline = {}) {
 
 function packageHandoffSnapshotFromPipeline(pipeline = {}, displayRows = []) {
   if (pipeline?.status_snapshot_stale) {
+    // A fresh display queue snapshot (yield-plan next) is authoritative for package handoff even
+    // when the pipeline snapshot is stale; hiding package-ready cards behind a stale pipeline
+    // snapshot meant an addendum-ready package never surfaced to the operator (live 2026-12-24).
+    if (Array.isArray(displayRows) && displayRows.length > 0) {
+      return { ok: true, rows: displayRows.map(normalizeYieldQueueRow), error: "", source: "display.yield_queue" };
+    }
     const reason = pipeline.status_snapshot_stale_reason
       ? `stale pipeline snapshot: ${pipeline.status_snapshot_stale_reason}`
       : "stale pipeline snapshot";
@@ -1366,7 +1382,7 @@ function pipelineSnapshotForStatus() {
 function collect() {
 	const pipeline = pipelineSnapshotForStatus();
 	const displayQueueSnapshot = statusDisplayQueueSnapshot(pipeline, 8);
-	const packageHandoffSnapshot = packageHandoffSnapshotFromPipeline(pipeline, displayQueueSnapshot.rows);
+	const packageHandoffSnapshot = packageHandoffSnapshotFromPipeline(pipeline, displayQueueSnapshot.ok ? displayQueueSnapshot.rows : []);
 	const displayRowsAuthoritative = displayQueueSnapshot.ok ? displayQueueSnapshot.rows : [];
 	const displaySourceRows = displayRowsAuthoritative.length ? displayRowsAuthoritative : packageHandoffSnapshot.rows;
 	const queue = displayQueueFromRows(displaySourceRows, 8);
