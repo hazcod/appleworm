@@ -7848,6 +7848,40 @@ def test_huntlog_live_age_uses_freshest_of_live_and_stale_root(tmp_path):
     assert mod.huntlog_live_age() > 800
 
 
+
+def test_launchd_checks_scan_user_agents_dir(tmp_path):
+    # The runtime host's gui/<uid> agents live in ~/Library/LaunchAgents, not /Library/LaunchAgents.
+    # A not-loaded agent there must be flagged (regression: the checks used to ignore the user dir).
+    import plistlib
+    mod = load_self_audit()
+    ua = tmp_path / "user-agents"
+    ua.mkdir()
+    with open(ua / "com.appleworm.host-reaper.plist", "wb") as f:
+        plistlib.dump({"RunAtLoad": True}, f)
+    def runner(argv, timeout=15):
+        return 113, 'Could not find service "%s" in domain' % argv[-1]
+    level, _k, detail, _h = mod.check_launchd_job_failures(
+        runner=runner, owner_uid=501, agents_dir=str(tmp_path / "sys-agents"),
+        daemons_dir=str(tmp_path / "daemons"), user_agents_dir=str(ua), fix=False)
+    assert level == "WARN" and "com.appleworm.host-reaper" in detail and "not loaded" in detail, detail
+
+
+def test_launchd_checks_ignore_user_dir_when_not_passed(tmp_path):
+    # Default (user_agents_dir=None) must NOT scan any user dir -> existing callers/tests stay hermetic.
+    import plistlib
+    mod = load_self_audit()
+    ua = tmp_path / "user-agents"
+    ua.mkdir()
+    with open(ua / "com.appleworm.host-reaper.plist", "wb") as f:
+        plistlib.dump({"RunAtLoad": True}, f)
+    def runner(argv, timeout=15):
+        return 113, "Could not find service"
+    level, _k, detail, _h = mod.check_launchd_job_failures(
+        runner=runner, owner_uid=501, agents_dir=str(tmp_path / "sys-agents"),
+        daemons_dir=str(tmp_path / "daemons"), fix=False)
+    assert level in ("OK", "SKIP") and "com.appleworm.host-reaper" not in detail, (level, detail)
+
+
 if __name__ == "__main__":
     collected = {name for name, fn in globals().items() if name.startswith("test_") and callable(fn)}
     uncollected = sorted(_declared_test_names() - collected)

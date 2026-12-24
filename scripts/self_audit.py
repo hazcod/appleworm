@@ -6592,20 +6592,30 @@ def _launchd_reload_job(runner, domain, label, plist, sleep):
 
 
 def check_launchd_env_drift(runner=None, fix=None, owner_uid=None, agents_dir="/Library/LaunchAgents",
-                            daemons_dir="/Library/LaunchDaemons", sleep=None, dir_exists=None):
+                            daemons_dir="/Library/LaunchDaemons", user_agents_dir=None, sleep=None, dir_exists=None):
     runner = runner or _launchd_run
     sleep = sleep or time.sleep
     dir_exists = dir_exists or os.path.isdir
     if fix is None:
         fix = os.environ.get("APPLEWORM_SELFAUDIT_FIX_LAUNCHD_DRIFT", "1").strip().lower() not in ("0", "false", "no", "off")
     uid = owner_uid if owner_uid is not None else os.getuid()
-    jobs = []
-    for d, domain in ((agents_dir, "gui/%d" % uid), (daemons_dir, "system")):
+    # The runtime host runs its fleet as gui/<uid> LaunchAgents in ~/Library/LaunchAgents, so a scan of
+    # only /Library/Launch* is blind to every hunter/overseer/reaper agent. user_agents_dir adds that dir.
+    jobs, seen = [], set()
+    search = [(agents_dir, "gui/%d" % uid), (daemons_dir, "system")]
+    if user_agents_dir:
+        search.insert(0, (user_agents_dir, "gui/%d" % uid))
+    for d, domain in search:
         try:
             names = sorted(n for n in os.listdir(d) if n.startswith("com.appleworm.") and n.endswith(".plist"))
         except OSError:
             continue
-        jobs += [(domain, n[:-len(".plist")], os.path.join(d, n)) for n in names]
+        for n in names:
+            label = n[:-len(".plist")]
+            if (domain, label) in seen:
+                continue
+            seen.add((domain, label))
+            jobs.append((domain, label, os.path.join(d, n)))
     if not jobs:
         return ("OK", "launchd-env-drift", "no com.appleworm launchd plists found", "")
     drifted, loaded_n = [], 0
@@ -6752,7 +6762,7 @@ def _launchd_pid_uptime(pid):
 
 
 def check_launchd_job_failures(runner=None, owner_uid=None, agents_dir="/Library/LaunchAgents",
-                               daemons_dir="/Library/LaunchDaemons", stderr_reader=None, allow=None,
+                               daemons_dir="/Library/LaunchDaemons", user_agents_dir=None, stderr_reader=None, allow=None,
                                uptime_reader=None, fix=None, state_path=None, disabled_reader=None,
                                sleep=None, clock=None, kick_min_sec=None):
     import plistlib
@@ -6773,13 +6783,23 @@ def check_launchd_job_failures(runner=None, owner_uid=None, agents_dir="/Library
     stderr_reader = stderr_reader or _launchd_last_stderr_line
     allow = LAUNCHD_FAILURE_ALLOW_NONZERO if allow is None else allow
     uid = owner_uid if owner_uid is not None else os.getuid()
-    jobs = []
-    for d, domain in ((agents_dir, "gui/%d" % uid), (daemons_dir, "system")):
+    # The runtime host runs its fleet as gui/<uid> LaunchAgents in ~/Library/LaunchAgents, so a scan of
+    # only /Library/Launch* is blind to every hunter/overseer/reaper agent. user_agents_dir adds that dir.
+    jobs, seen = [], set()
+    search = [(agents_dir, "gui/%d" % uid), (daemons_dir, "system")]
+    if user_agents_dir:
+        search.insert(0, (user_agents_dir, "gui/%d" % uid))
+    for d, domain in search:
         try:
             names = sorted(n for n in os.listdir(d) if n.startswith("com.appleworm.") and n.endswith(".plist"))
         except OSError:
             continue
-        jobs += [(domain, n[:-len(".plist")], os.path.join(d, n)) for n in names]
+        for n in names:
+            label = n[:-len(".plist")]
+            if (domain, label) in seen:
+                continue
+            seen.add((domain, label))
+            jobs.append((domain, label, os.path.join(d, n)))
     if not jobs:
         return ("OK", "launchd-job-failures", "no com.appleworm launchd plists found", "")
     flagged, ok_n, probed = [], 0, 0
@@ -8188,9 +8208,11 @@ def audit():
         actions.append(ls_action)
 
     # ---- silent-outage detectors: real hunter call outcomes, launchd loaded-env drift, scrub placeholders ----
+    _home_agents = os.path.expanduser("~/Library/LaunchAgents")
+    _launchd_fleet_checks = (check_launchd_env_drift, check_launchd_job_failures)
     for _chk in (check_headroom_proxy_upstream, check_hunter_provider_calls, check_launchd_env_drift, check_launchd_job_failures, check_runtime_placeholder_paths):
         try:
-            so_level, so_key, so_detail, so_action = _chk()
+            so_level, so_key, so_detail, so_action = _chk(user_agents_dir=_home_agents) if _chk in _launchd_fleet_checks else _chk()
         except Exception as e:
             so_level, so_key, so_detail, so_action = "OK", _chk.__name__.replace("check_", "").replace("_", "-"), "check errored: %s" % e, ""
         add(so_level, so_key, so_detail)

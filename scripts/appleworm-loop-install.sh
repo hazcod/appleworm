@@ -152,8 +152,9 @@ launchctl kickstart -k "gui/$UID_N/com.appleworm.host-reaper"
 echo "[loop-install] com.appleworm.host-reaper installed + started (reclaim loop)."
 
 # Tart base refresh: rebuilds the SIP-on Tart base when the host-exact one is absent (--if-base-absent).
-# Hourly; NO RunAtLoad (a heavy build must not fire at install). The disk floor is single-sourced in
-# scripts/tart-base-refresh.sh (APPLEWORM_TART_BASE_REFRESH_MIN_FREE_GB default 100) -- do NOT set it here.
+# Hourly; NO RunAtLoad (a heavy build must not fire at install). The disk floor is NOT pinned here: the
+# runtime adaptive layer manages APPLEWORM_TART_BASE_REFRESH_MIN_FREE_GB (it lowers the floor under disk
+# pressure to unblock the build); scripts/tart-base-refresh.sh's default 100 is only the fallback.
 cat > "$LA/com.appleworm.tart-base-refresh.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
