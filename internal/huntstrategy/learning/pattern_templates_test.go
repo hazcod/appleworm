@@ -105,12 +105,12 @@ func TestChainConversionPlansRanksByEVGain(t *testing.T) {
 	templates := DefaultPatternTemplates()
 	low := ChainCandidate{
 		ID: "low-chain", EV: 0.2, PotentialEV: 0.4, ComposableNow: false,
-		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "low-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: CapabilityInfoLeak, Delivery: DeliveryXPCMach}}},
+		Links:       []ChainLink{{ChainNode: ChainNode{LeadKey: "low-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: CapabilityInfoLeak, Delivery: DeliveryXPCMach}}},
 		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "low-lead", From: ips.RungArbitraryRead, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
 	}
 	high := ChainCandidate{
 		ID: "high-chain", EV: 1.0, PotentialEV: 5.0, ComposableNow: false,
-		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "high-lead", GrantRung: ips.RungArbitraryWrite, GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient}}},
+		Links:       []ChainLink{{ChainNode: ChainNode{LeadKey: "high-lead", GrantRung: ips.RungArbitraryWrite, GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient}}},
 		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "high-lead", From: ips.RungArbitraryWrite, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
 	}
 	plans := ChainConversionPlans([]ChainCandidate{low, high}, templates)
@@ -143,7 +143,7 @@ func TestChainConversionPlansSkipsComposable(t *testing.T) {
 func TestChainConversionPlansWithBlocks(t *testing.T) {
 	c := ChainCandidate{
 		ID: "blocked-chain", EV: 1, PotentialEV: 5, ComposableNow: false,
-		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "blocked-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: CapabilityInfoLeak, Delivery: DeliverySyscall}}},
+		Links:       []ChainLink{{ChainNode: ChainNode{LeadKey: "blocked-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: CapabilityInfoLeak, Delivery: DeliverySyscall}}},
 		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "blocked-lead", From: ips.RungArbitraryRead, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
 	}
 	blocks := map[string]string{leadRoutingIdentity("blocked-lead"): "escalation-resource-blocker subtype=tart-vm"}
@@ -212,7 +212,7 @@ func TestMatchPatternTemplateFallbackByConversionKind(t *testing.T) {
 func TestAnnotateConversionPlansWithLeads(t *testing.T) {
 	c := ChainCandidate{
 		ID: "annotated-chain", EV: 1, PotentialEV: 5, ComposableNow: false,
-		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "annotated-lead", GrantRung: ips.RungRegisterControl, GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient, Requires: PositionUID501, Grants: PositionKernel}}},
+		Links:       []ChainLink{{ChainNode: ChainNode{LeadKey: "annotated-lead", GrantRung: ips.RungRegisterControl, GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient, Requires: PositionUID501, Grants: PositionKernel}}},
 		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "annotated-lead", From: ips.RungRegisterControl, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
 	}
 	plans := ChainConversionPlans([]ChainCandidate{c}, DefaultPatternTemplates())
@@ -254,7 +254,7 @@ func TestAnnotateConversionPlansWithGapDemand(t *testing.T) {
 		{LeadKey: "no-gap-lead", EVGain: 3.0, Position: PositionKernel},
 	}
 	escs := map[string]Escalation{
-		"gap-lead": {LeadKey: "gap-lead", Requires: PositionRemoteNetwork, Grants: PositionAppSandbox},
+		"gap-lead":    {LeadKey: "gap-lead", Requires: PositionRemoteNetwork, Grants: PositionAppSandbox},
 		"no-gap-lead": {LeadKey: "no-gap-lead", Requires: PositionUID501, Grants: PositionKernel},
 	}
 	gaps := []ChainGap{
@@ -271,5 +271,71 @@ func TestAnnotateConversionPlansWithGapDemand(t *testing.T) {
 	// Input plans must not be mutated.
 	if plans[0].GapEV != 0 {
 		t.Fatalf("input plan mutated: %+v", plans[0])
+	}
+}
+
+func TestGapFillConversionPlans(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	artifactLead := ChainGapLead{
+		LeadKey: "webkit-videoframe", Stage: string(StageArtifact), Status: string(StatusOpen),
+		GrantRung: ips.RungArbitraryRead, GrantCapability: string(CapabilityInfoLeak),
+		ComponentClass: "com.apple.WebKit.WebContent",
+	}
+	boundaryLead := ChainGapLead{
+		LeadKey: "webkit-bindings-gc", Stage: string(StageBoundary), Status: string(StatusOpen),
+		ComponentClass: "com.apple.WebKit.WebContent",
+	}
+	escs := map[string]Escalation{
+		"webkit-videoframe": {
+			LeadKey: "webkit-videoframe", Requires: PositionRemoteNetwork, Grants: PositionBrowserRenderer,
+			GrantRung: ips.RungArbitraryRead, GrantCapability: string(CapabilityInfoLeak),
+			ComponentClass: "com.apple.WebKit.WebContent", Delivery: string(DeliveryXPCMach),
+			Surface: "WebKit video frame copyTo fractional rect",
+		},
+		"webkit-bindings-gc": {
+			LeadKey: "webkit-bindings-gc", Requires: PositionRemoteNetwork, Grants: PositionBrowserRenderer,
+			ComponentClass: "com.apple.WebKit.WebContent", Delivery: string(DeliveryXPCMach),
+			Surface: "JavaScriptCore bindings GC marker UAF",
+		},
+	}
+	gaps := []ChainGap{
+		{From: PositionRemoteNetwork, To: PositionBrowserRenderer, EV: 1.5, BlockedChains: 1, OpenLeads: []ChainGapLead{artifactLead, boundaryLead}},
+		{From: PositionRemoteNetwork, To: PositionBrowserRenderer, EV: 1.354, BlockedChains: 1, OpenLeads: []ChainGapLead{artifactLead}},
+		// The artifact lead also fills a higher-EV transition; the plan should price that one.
+		{From: PositionRemoteNetwork, To: PositionUID501, EV: 5.0, BlockedChains: 3, OpenLeads: []ChainGapLead{artifactLead}},
+	}
+	got := GapFillConversionPlans(gaps, escs, templates, 1)
+	if len(got) != 2 {
+		t.Fatalf("want 2 gap-fill plans (one per lead), got %d: %+v", len(got), got)
+	}
+	byLead := map[string]ChainConversionPlan{}
+	for _, p := range got {
+		byLead[p.LeadKey] = p
+	}
+	art := byLead["webkit-videoframe"]
+	if art.Kind != ChainConversionRung || art.From != ips.RungArbitraryRead || art.To != ips.RungPCControl+"/"+ips.RungCodeExec {
+		t.Fatalf("artifact lead should get rung conversion, got %+v", art)
+	}
+	if art.Position != PositionUID501 || art.EVGain != 5.0 || art.GapEV != 5.0 || art.GapBlocked != 3 || art.GapTo != string(PositionUID501) {
+		t.Fatalf("artifact lead should be priced at its highest-EV transition, got %+v", art)
+	}
+	if art.TemplateID == "" || art.NextExperiment == "" {
+		t.Fatalf("artifact lead plan missing template/next: %+v", art)
+	}
+	bnd := byLead["webkit-bindings-gc"]
+	if bnd.Kind != ChainConversionCapability || bnd.From != string(CapabilityUnknown) || bnd.To != string(CapabilityCodeExec) {
+		t.Fatalf("boundary lead should get capability conversion, got %+v", bnd)
+	}
+	if bnd.Position != PositionBrowserRenderer || bnd.EVGain != 2.854 || bnd.GapEV != 2.854 || bnd.GapBlocked != 2 || bnd.GapFrom != string(PositionRemoteNetwork) || bnd.GapTo != string(PositionBrowserRenderer) {
+		t.Fatalf("boundary lead gap demand wrong: %+v", bnd)
+	}
+	if bnd.TemplateID == "" || bnd.NextExperiment == "" {
+		t.Fatalf("boundary lead plan missing template/next: %+v", bnd)
+	}
+	// A lead absent from escs still gets a plan from its ChainGapLead fields.
+	orphan := ChainGapLead{LeadKey: "orphan-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: string(CapabilityInfoLeak)}
+	got2 := GapFillConversionPlans([]ChainGap{{From: PositionRemoteNetwork, To: PositionUID501, EV: 1.0, BlockedChains: 1, OpenLeads: []ChainGapLead{orphan}}}, map[string]Escalation{}, templates, 1)
+	if len(got2) != 1 || got2[0].LeadKey != "orphan-lead" || got2[0].Kind != ChainConversionRung || got2[0].Position != PositionUID501 {
+		t.Fatalf("orphan lead plan wrong: %+v", got2)
 	}
 }

@@ -43,11 +43,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 	return []ExploitPatternTemplate{
 		{
 			ID: "device-served-oob-info-leak", Name: "Device-served descriptor OOB -> info-leak",
-			Primitives: []string{"oob-read", "register-control", "arbitrary-read"},
-			Boundaries: []string{"usb-device", "network-packet", "wireless-frame", "network-mount"},
-			Positions:  []string{string(PositionKernel), string(PositionUID501), string(PositionOtherUIDDaemon)},
-			Keywords:   []string{"oob", "leak", "info-leak", "aslr", "kaslr", "descriptor", "parser"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryRead},
+			Primitives:   []string{"oob-read", "register-control", "arbitrary-read"},
+			Boundaries:   []string{"usb-device", "network-packet", "wireless-frame", "network-mount"},
+			Positions:    []string{string(PositionKernel), string(PositionUID501), string(PositionOtherUIDDaemon)},
+			Keywords:     []string{"oob", "leak", "info-leak", "aslr", "kaslr", "descriptor", "parser"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryRead},
 			Capabilities: []string{string(CapabilityInfoLeak), string(CapabilityMemRead)},
 			ConversionSteps: []string{
 				"decode the faulting instruction and FAR class (tiny/null vs page-aligned vs attacker-scaled)",
@@ -64,11 +64,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "sandbox-parser-file-write-code-exec", Name: "Sandbox parser bug -> arbitrary file write -> code exec",
-			Primitives: []string{"arbitrary-write", "file-write", "path-traversal", "symlink"},
-			Boundaries: []string{"file-open-handler", "quicklook", "spotlight-import", "xpc-mach", "syscall"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501)},
-			Keywords:   []string{"file-write", "write", "path", "symlink", "launchagent", "sandbox"},
-			Rungs:      []string{ips.RungArbitraryWrite},
+			Primitives:   []string{"arbitrary-write", "file-write", "path-traversal", "symlink"},
+			Boundaries:   []string{"file-open-handler", "quicklook", "spotlight-import", "xpc-mach", "syscall"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501)},
+			Keywords:     []string{"file-write", "write", "path", "symlink", "launchagent", "sandbox"},
+			Rungs:        []string{ips.RungArbitraryWrite},
 			Capabilities: []string{string(CapabilityFileWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"prove the write lands at an attacker-chosen path outside the sandbox",
@@ -84,11 +84,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "type-confusion-rw-pac-commpage", Name: "Type confusion -> arbitrary read/write -> PAC bypass -> commpage",
-			Primitives: []string{"type-confusion", "deserialization", "vtable", "union"},
-			Boundaries: []string{"xpc-mach", "file-open-handler", "network-packet", "messages-attachment"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionKernel)},
-			Keywords:   []string{"type-confusion", "deserial", "vtable", "nskeyed", "plist", "confusion"},
-			Rungs:      []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"type-confusion", "deserialization", "vtable", "union"},
+			Boundaries:   []string{"xpc-mach", "file-open-handler", "network-packet", "messages-attachment"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501), string(PositionKernel)},
+			Keywords:     []string{"type-confusion", "deserial", "vtable", "nskeyed", "plist", "confusion"},
+			Rungs:        []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"prove the wrong-type object is consumed by a later trust decision or dispatch",
@@ -104,11 +104,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "uaf-grooming-rw", Name: "UAF -> heap grooming -> arbitrary read/write",
-			Primitives: []string{"uaf", "lifetime", "race"},
-			Boundaries: []string{"xpc-mach", "iokit-userclient", "syscall", "network-packet"},
-			Positions:  []string{string(PositionKernel), string(PositionUID501), string(PositionOtherUIDDaemon)},
-			Keywords:   []string{"uaf", "lifetime", "groom", "heap", "zone", "kalloc", "race"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite},
+			Primitives:   []string{"uaf", "lifetime", "race"},
+			Boundaries:   []string{"xpc-mach", "iokit-userclient", "syscall", "network-packet"},
+			Positions:    []string{string(PositionKernel), string(PositionUID501), string(PositionOtherUIDDaemon)},
+			Keywords:     []string{"uaf", "lifetime", "groom", "heap", "zone", "kalloc", "race"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryWrite},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityMemRead)},
 			ConversionSteps: []string{
 				"identify the freed object's zone/kalloc_type, lifetime, and free timing",
@@ -124,11 +124,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "semantic-differential-privileged-sink", Name: "Semantic differential -> privileged sink",
-			Primitives: []string{"logic", "auth-bypass", "confused-deputy"},
-			Boundaries: []string{"xpc-mach", "syscall", "network-packet", "url-scheme"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionRoot), string(PositionOtherUIDDaemon)},
-			Keywords:   []string{"auth", "differential", "deputy", "entitlement", "consent", "tcc", "privileged"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungCodeExec},
+			Primitives:   []string{"logic", "auth-bypass", "confused-deputy"},
+			Boundaries:   []string{"xpc-mach", "syscall", "network-packet", "url-scheme"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501), string(PositionRoot), string(PositionOtherUIDDaemon)},
+			Keywords:     []string{"auth", "differential", "deputy", "entitlement", "consent", "tcc", "privileged"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityIPCDeputy), string(CapabilityStateChange), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"compare two credential/entitlement paths for the same operation",
@@ -144,11 +144,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "model-output-downstream-consumer", Name: "Model/parser output -> downstream consumer",
-			Primitives: []string{"parser", "model-output", "agentic"},
-			Boundaries: []string{"xpc-mach", "file-open-handler", "web-content", "messages-attachment"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon)},
-			Keywords:   []string{"model", "agentic", "intelligence", "shortcuts", "intents", "parser"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite},
+			Primitives:   []string{"parser", "model-output", "agentic"},
+			Boundaries:   []string{"xpc-mach", "file-open-handler", "web-content", "messages-attachment"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon)},
+			Keywords:     []string{"model", "agentic", "intelligence", "shortcuts", "intents", "parser"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryWrite},
 			Capabilities: []string{string(CapabilityInfoLeak), string(CapabilityStateChange)},
 			ConversionSteps: []string{
 				"prove attacker input reaches a model or parser whose output is consumed downstream",
@@ -164,11 +164,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "info-leak-plus-write-kernel-lpe", Name: "Info-leak + write combination -> arbitrary R/W -> kernel LPE",
-			Primitives: []string{"oob-read", "oob-write", "arbitrary-read", "arbitrary-write"},
-			Boundaries: []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
-			Positions:  []string{string(PositionKernel)},
-			Keywords:   []string{"leak", "read", "write", "combination", "pair", "arbitrary"},
-			Rungs:      []string{ips.RungArbitraryRead, ips.RungArbitraryWrite},
+			Primitives:   []string{"oob-read", "oob-write", "arbitrary-read", "arbitrary-write"},
+			Boundaries:   []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
+			Positions:    []string{string(PositionKernel)},
+			Keywords:     []string{"leak", "read", "write", "combination", "pair", "arbitrary"},
+			Rungs:        []string{ips.RungArbitraryRead, ips.RungArbitraryWrite},
 			Capabilities: []string{string(CapabilityMemRead), string(CapabilityMemWrite)},
 			ConversionSteps: []string{
 				"run the leak and the write against ONE victim instance",
@@ -184,11 +184,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "pac-bypass-signed-pointer-reuse", Name: "PAC bypass -> signed-pointer reuse / signing gadget",
-			Primitives: []string{"pac", "authenticated-pointer", "control-flow"},
-			Boundaries: []string{"xpc-mach", "iokit-userclient", "syscall", "file-open-handler"},
-			Positions:  []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox)},
-			Keywords:   []string{"pac", "authenticated", "control-flow", "gadget", "vtable", "callback"},
-			Rungs:      []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"pac", "authenticated-pointer", "control-flow"},
+			Boundaries:   []string{"xpc-mach", "iokit-userclient", "syscall", "file-open-handler"},
+			Positions:    []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox)},
+			Keywords:     []string{"pac", "authenticated", "control-flow", "gadget", "vtable", "callback"},
+			Rungs:        []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"decode the authenticated use site (aut*/pac*/blr*/bra*/ret*) and its discriminator",
@@ -205,11 +205,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "kernel-rw-to-root-ppl-sptm", Name: "Kernel R/W -> PPL/SPTM bypass -> root/persistence",
-			Primitives: []string{"kernel-rw", "arbitrary-read", "arbitrary-write"},
-			Boundaries: []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
-			Positions:  []string{string(PositionKernel), string(PositionRoot), string(PositionRootSIPProtected)},
-			Keywords:   []string{"kernel", "ppl", "sptm", "root", "rw", "read-write", "groom"},
-			Rungs:      []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"kernel-rw", "arbitrary-read", "arbitrary-write"},
+			Boundaries:   []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
+			Positions:    []string{string(PositionKernel), string(PositionRoot), string(PositionRootSIPProtected)},
+			Keywords:     []string{"kernel", "ppl", "sptm", "root", "rw", "read-write", "groom"},
+			Rungs:        []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"prove stable kernel R/W in a distinct victim (readback oracle)",
@@ -225,11 +225,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "data-only-security-state-overwrite", Name: "Data-only security state overwrite",
-			Primitives: []string{"data-only", "logic", "state-change"},
-			Boundaries: []string{"xpc-mach", "syscall", "file-open-handler", "web-content"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionRoot), string(PositionKernel)},
-			Keywords:   []string{"data-only", "state", "tcc", "sop", "policy", "flag", "auth"},
-			Rungs:      []string{ips.RungArbitraryWrite, ips.RungRegisterControl},
+			Primitives:   []string{"data-only", "logic", "state-change"},
+			Boundaries:   []string{"xpc-mach", "syscall", "file-open-handler", "web-content"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501), string(PositionRoot), string(PositionKernel)},
+			Keywords:     []string{"data-only", "state", "tcc", "sop", "policy", "flag", "auth"},
+			Rungs:        []string{ips.RungArbitraryWrite, ips.RungRegisterControl},
 			Capabilities: []string{string(CapabilityStateChange), string(CapabilityMemWrite)},
 			ConversionSteps: []string{
 				"find an unsigned authorization/security-state field consumed by a privileged component",
@@ -245,11 +245,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "register-control-to-arbitrary-write-grooming", Name: "Register control -> arbitrary write via grooming",
-			Primitives: []string{"register-control", "oob-write", "uaf"},
-			Boundaries: []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
-			Positions:  []string{string(PositionKernel), string(PositionUID501)},
-			Keywords:   []string{"register-control", "oob-write", "groom", "heap", "appleraid", "applelvm", "initializevolumes"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite},
+			Primitives:   []string{"register-control", "oob-write", "uaf"},
+			Boundaries:   []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
+			Positions:    []string{string(PositionKernel), string(PositionUID501)},
+			Keywords:     []string{"register-control", "oob-write", "groom", "heap", "appleraid", "applelvm", "initializevolumes"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryWrite},
 			Capabilities: []string{string(CapabilityMemWrite)},
 			ConversionSteps: []string{
 				"decode the faulting store and prove attacker control of the value and offset",
@@ -265,11 +265,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "arbitrary-read-to-code-exec-pac-gadget", Name: "Arbitrary read -> code exec via PAC gadget",
-			Primitives: []string{"arbitrary-read", "info-leak", "pac"},
-			Boundaries: []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
-			Positions:  []string{string(PositionKernel), string(PositionRoot), string(PositionUID501)},
-			Keywords:   []string{"arbitrary-read", "read", "leak", "pac", "gadget", "cd9660", "metadata"},
-			Rungs:      []string{ips.RungArbitraryRead, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"arbitrary-read", "info-leak", "pac"},
+			Boundaries:   []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
+			Positions:    []string{string(PositionKernel), string(PositionRoot), string(PositionUID501)},
+			Keywords:     []string{"arbitrary-read", "read", "leak", "pac", "gadget", "cd9660", "metadata"},
+			Rungs:        []string{ips.RungArbitraryRead, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityInfoLeak), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"use the arbitrary read to defeat KASLR/ASLR and locate a signing gadget",
@@ -285,11 +285,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "arbitrary-write-to-pc-control-vtable", Name: "Arbitrary write -> PC control via vtable/callback",
-			Primitives: []string{"arbitrary-write", "vtable", "callback"},
-			Boundaries: []string{"iokit-userclient", "xpc-mach", "syscall", "file-open-handler"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon), string(PositionKernel), string(PositionRoot)},
-			Keywords:   []string{"arbitrary-write", "write", "vtable", "callback", "pc", "control"},
-			Rungs:      []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"arbitrary-write", "vtable", "callback"},
+			Boundaries:   []string{"iokit-userclient", "xpc-mach", "syscall", "file-open-handler"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon), string(PositionKernel), string(PositionRoot)},
+			Keywords:     []string{"arbitrary-write", "write", "vtable", "callback", "pc", "control"},
+			Rungs:        []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"find an unsigned vtable/callback/function-pointer field consumed by the victim",
@@ -305,11 +305,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "target-flag-commpage-conversion", Name: "Primitive -> Target Flag conversion",
-			Primitives: []string{"target-flag", "commpage", "tcc"},
-			Boundaries: []string{"xpc-mach", "syscall", "file-open-handler", "iokit-userclient"},
-			Positions:  []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox)},
-			Keywords:   []string{"target-flag", "commpage", "tcc", "flag"},
-			Rungs:      []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"target-flag", "commpage", "tcc"},
+			Boundaries:   []string{"xpc-mach", "syscall", "file-open-handler", "iokit-userclient"},
+			Positions:    []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox)},
+			Keywords:     []string{"target-flag", "commpage", "tcc", "flag"},
+			Rungs:        []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityCodeExec), string(CapabilityStateChange)},
 			ConversionSteps: []string{
 				"read skills/apple-target-flags/SKILL.md and classify the flag family (commpage-user/kernel/tcc)",
@@ -325,11 +325,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "register-control-to-pc-control-kernel", Name: "Register control -> arbitrary write (grooming) -> PC control (kernel)",
-			Primitives: []string{"register-control", "oob-write", "uaf", "vtable", "callback"},
-			Boundaries: []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
-			Positions:  []string{string(PositionKernel)},
-			Keywords:   []string{"register-control", "oob-write", "groom", "heap", "appleraid", "applelvm", "initializevolumes", "vtable", "callback", "pc"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"register-control", "oob-write", "uaf", "vtable", "callback"},
+			Boundaries:   []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
+			Positions:    []string{string(PositionKernel)},
+			Keywords:     []string{"register-control", "oob-write", "groom", "heap", "appleraid", "applelvm", "initializevolumes", "vtable", "callback", "pc"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"decode the faulting store and prove attacker control of the value and offset (register-control artifact)",
@@ -346,11 +346,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "register-control-to-pc-control-userland", Name: "Register control -> arbitrary write (grooming) -> PC control (userland daemon)",
-			Primitives: []string{"register-control", "oob-write", "uaf", "vtable", "callback"},
-			Boundaries: []string{"xpc-mach", "file-open-handler", "syscall"},
-			Positions:  []string{string(PositionOtherUIDDaemon), string(PositionUID501), string(PositionAppSandbox)},
-			Keywords:   []string{"register-control", "oob-write", "groom", "heap", "streamingunzip", "codec", "resumption", "rowbytes", "stride", "plugin", "xpc"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"register-control", "oob-write", "uaf", "vtable", "callback"},
+			Boundaries:   []string{"xpc-mach", "file-open-handler", "syscall"},
+			Positions:    []string{string(PositionOtherUIDDaemon), string(PositionUID501), string(PositionAppSandbox)},
+			Keywords:     []string{"register-control", "oob-write", "groom", "heap", "streamingunzip", "codec", "resumption", "rowbytes", "stride", "plugin", "xpc"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"decode the faulting store and prove attacker control of the value and offset (register-control artifact)",
@@ -367,11 +367,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "info-leak-to-code-exec-pivot", Name: "Info leak / mem-read -> code exec via ASLR defeat + write pivot",
-			Primitives: []string{"info-leak", "arbitrary-read", "mem-read"},
-			Boundaries: []string{"xpc-mach", "file-open-handler", "syscall", "network-packet"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon), string(PositionBrowserRenderer)},
-			Keywords:   []string{"info-leak", "leak", "mem-read", "read", "aslr", "pointer", "xpc", "plugin"},
-			Rungs:      []string{ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"info-leak", "arbitrary-read", "mem-read"},
+			Boundaries:   []string{"xpc-mach", "file-open-handler", "syscall", "network-packet"},
+			Positions:    []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon), string(PositionBrowserRenderer)},
+			Keywords:     []string{"info-leak", "leak", "mem-read", "read", "aslr", "pointer", "xpc", "plugin"},
+			Rungs:        []string{ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityInfoLeak), string(CapabilityMemRead), string(CapabilityMemWrite), string(CapabilityCodeExec)},
 			ConversionSteps: []string{
 				"use the leak/mem-read to defeat ASLR and locate a writable control target in the victim",
@@ -387,11 +387,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "generic-rung-conversion", Name: "Generic primitive -> higher rung conversion",
-			Primitives: []string{"primitive", "control"},
-			Boundaries: []string{"xpc-mach", "syscall", "file-open-handler", "network-packet", "usb-device", "iokit-userclient"},
-			Positions:  []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox), string(PositionOtherUIDDaemon)},
-			Keywords:   []string{"primitive", "control", "rung"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"primitive", "control"},
+			Boundaries:   []string{"xpc-mach", "syscall", "file-open-handler", "network-packet", "usb-device", "iokit-userclient"},
+			Positions:    []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox), string(PositionOtherUIDDaemon)},
+			Keywords:     []string{"primitive", "control", "rung"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityCodeExec), string(CapabilityMemWrite), string(CapabilityMemRead)},
 			ConversionSteps: []string{
 				"decode the primitive and prove attacker control of the faulting value/offset",
@@ -407,11 +407,11 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 		},
 		{
 			ID: "generic-capability-conversion", Name: "Generic capability -> successor capability conversion",
-			Primitives: []string{"capability"},
-			Boundaries: []string{"xpc-mach", "syscall", "file-open-handler", "network-packet", "usb-device", "iokit-userclient"},
-			Positions:  []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox), string(PositionOtherUIDDaemon)},
-			Keywords:   []string{"capability", "pivot"},
-			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Primitives:   []string{"capability"},
+			Boundaries:   []string{"xpc-mach", "syscall", "file-open-handler", "network-packet", "usb-device", "iokit-userclient"},
+			Positions:    []string{string(PositionKernel), string(PositionRoot), string(PositionUID501), string(PositionAppSandbox), string(PositionOtherUIDDaemon)},
+			Keywords:     []string{"capability", "pivot"},
+			Rungs:        []string{ips.RungRegisterControl, ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityCodeExec), string(CapabilityFileWrite), string(CapabilityFileRead), string(CapabilityMemWrite), string(CapabilityMemRead), string(CapabilityInfoLeak), string(CapabilityIPCDeputy), string(CapabilityStateChange)},
 			ConversionSteps: []string{
 				"identify the capability the successor link requires at the shared position",
@@ -608,13 +608,13 @@ type ChainConversionPlan struct {
 	CoolingDownSec    int64    `json:"cooling_down_sec,omitempty"` // >0 = lead on stale backoff; demoted below runnable, still listed (GATE-0c)
 	// Lead escalation context (annotated by AnnotateConversionPlansWithLeads): the template is the
 	// reusable exploit-development shape; these fields are the lead-specific state the hunter must act on.
-	LeadBuild                string `json:"lead_build,omitempty"`
-	LeadStatus               string `json:"lead_status,omitempty"`
-	LeadEvidence             string `json:"lead_evidence,omitempty"`
-	LeadEvidenceMissing      bool   `json:"lead_evidence_missing,omitempty"`
-	LeadNextMutation         string `json:"lead_next_mutation,omitempty"`
-	LeadAttemptsSinceProgress int   `json:"lead_attempts_since_progress,omitempty"`
-	LeadWallReason           string `json:"lead_wall_reason,omitempty"`
+	LeadBuild                 string `json:"lead_build,omitempty"`
+	LeadStatus                string `json:"lead_status,omitempty"`
+	LeadEvidence              string `json:"lead_evidence,omitempty"`
+	LeadEvidenceMissing       bool   `json:"lead_evidence_missing,omitempty"`
+	LeadNextMutation          string `json:"lead_next_mutation,omitempty"`
+	LeadAttemptsSinceProgress int    `json:"lead_attempts_since_progress,omitempty"`
+	LeadWallReason            string `json:"lead_wall_reason,omitempty"`
 	// Gap demand (annotated by AnnotateConversionPlansWithGapDemand): the EV of chains blocked by
 	// the missing transition this lead's Requires -> Grants would fill. High GapEV means the lead
 	// sits on the chain composer's biggest bottleneck, so its conversion is high-leverage even when
@@ -700,6 +700,112 @@ func ChainConversionPlans(cands []ChainCandidate, templates []ExploitPatternTemp
 			return out[i].LeadKey < out[j].LeadKey
 		}
 		return out[i].Kind < out[j].Kind
+	})
+	return out
+}
+
+// GapFillConversionPlans emits conversion plans for open leads that fill a ChainGap transition but
+// are not links in any candidate chain (so ChainConversionPlans never sees them). Each plan drives
+// the lead's grant rung/capability to pc-control/code-exec at the gap's To position, priced at the
+// aggregate EV of the chains blocked by that missing transition. The caller merges these with the
+// candidate-derived plans, skipping leads that already have one.
+func GapFillConversionPlans(gaps []ChainGap, escs map[string]Escalation, templates []ExploitPatternTemplate, convP float64) []ChainConversionPlan {
+	type trans struct {
+		ev      float64
+		blocked int
+		from    string
+		to      string
+		leads   []ChainGapLead
+	}
+	byTrans := map[string]*trans{}
+	for _, g := range gaps {
+		key := string(g.From) + ">" + string(g.To)
+		t := byTrans[key]
+		if t == nil {
+			t = &trans{from: string(g.From), to: string(g.To)}
+			byTrans[key] = t
+		}
+		t.ev += g.EV
+		t.blocked += g.BlockedChains
+		t.leads = append(t.leads, g.OpenLeads...)
+	}
+	byKey := map[string]Escalation{}
+	for k, e := range escs {
+		byKey[k] = e
+		byKey[LeadRoutingIdentity(k)] = e
+		byKey[LeadRoutingIdentity(e.LeadKey)] = e
+	}
+	// Pick the highest-EV transition each lead can fill (a lead may match more than one gap).
+	type pick struct {
+		lead ChainGapLead
+		t    *trans
+	}
+	best := map[string]pick{}
+	for _, t := range byTrans {
+		if t.ev <= 0 {
+			continue
+		}
+		for _, l := range t.leads {
+			cur, ok := best[l.LeadKey]
+			if !ok || t.ev > cur.t.ev || (t.ev == cur.t.ev && t.from+"->"+t.to < cur.t.from+"->"+cur.t.to) {
+				best[l.LeadKey] = pick{lead: l, t: t}
+			}
+		}
+	}
+	out := make([]ChainConversionPlan, 0, len(best))
+	for _, p := range best {
+		l, t := p.lead, p.t
+		e, ok := byKey[l.LeadKey]
+		if !ok {
+			e, ok = byKey[LeadRoutingIdentity(l.LeadKey)]
+		}
+		node := ChainNode{LeadKey: l.LeadKey, Grants: Position(t.to), GrantRung: l.GrantRung, GrantCapability: Capability(l.GrantCapability)}
+		if ok {
+			node = ChainNode{
+				LeadKey: e.LeadKey, Surface: e.Surface, ComponentClass: e.ComponentClass,
+				Requires: e.Requires, Grants: e.Grants, GrantRung: e.GrantRung,
+				GrantCapability: Capability(e.GrantCapability), Stage: Stage(e.Stage),
+				Delivery: Delivery(e.Delivery), Interaction: Interaction(e.Interaction), DefaultConfig: DefaultConfig(e.DefaultConfig),
+				UserVisible: UserVisible(e.UserVisible), SIPState: SIPState(e.SIPState), Mitigation: Mitigation(e.Mitigation),
+			}
+		}
+		var cv ChainConversion
+		var tpl ExploitPatternTemplate
+		rung := ips.NormalizeRung(node.GrantRung)
+		if rung != "" && rung != ips.RungPCControl && rung != ips.RungCodeExec {
+			cv = ChainConversion{
+				Kind: ChainConversionRung, Lead: l.LeadKey, From: rung,
+				To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: Position(t.to),
+				Action: fmt.Sprintf("drive %s from %s to %s/%s", l.LeadKey, rung, ips.RungPCControl, ips.RungCodeExec),
+			}
+			tpl = matchPatternTemplateScored(node, rung, "", ips.RungPCControl, "", templates)
+		} else {
+			fromCap := capLabel(node.GrantCapability)
+			cv = ChainConversion{
+				Kind: ChainConversionCapability, Lead: l.LeadKey, From: fromCap,
+				To: string(CapabilityCodeExec), Position: Position(t.to),
+				Action: fmt.Sprintf("convert %s@%s to %s@%s (drive %s)", fromCap, t.to, CapabilityCodeExec, t.to, l.LeadKey),
+			}
+			tpl = matchPatternTemplateScored(node, "", fromCap, "", string(CapabilityCodeExec), templates)
+		}
+		next := buildNextExperiment(cv, node, tpl)
+		if convP <= 0 {
+			convP = 1
+		}
+		out = append(out, ChainConversionPlan{
+			LeadKey: l.LeadKey, Kind: cv.Kind, From: cv.From, To: cv.To,
+			Position: cv.Position, EVGain: t.ev * convP, Chains: t.blocked,
+			TemplateID: tpl.ID, TemplateName: tpl.Name,
+			ConversionSteps: tpl.ConversionSteps, RequiredArtifacts: tpl.RequiredArtifacts,
+			Oracle: tpl.Oracle, NextExperiment: next,
+			GapEV: t.ev, GapBlocked: t.blocked, GapFrom: t.from, GapTo: t.to,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].EVGain != out[j].EVGain {
+			return out[i].EVGain > out[j].EVGain
+		}
+		return out[i].LeadKey < out[j].LeadKey
 	})
 	return out
 }

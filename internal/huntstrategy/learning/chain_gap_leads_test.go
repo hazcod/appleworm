@@ -72,3 +72,20 @@ func TestAnnotateChainGapsWithLeadsLimitAndTruncation(t *testing.T) {
 		t.Fatalf("next mutation too long: %d", len([]rune(out[0].OpenLeads[0].NextMutation)))
 	}
 }
+
+func TestAnnotateChainGapsWithLeadsSkipsSameComponent(t *testing.T) {
+	gap := ChainGap{From: PositionRemoteNetwork, To: PositionBrowserRenderer,
+		VictimContext: "com.apple.WebKit.WebContent"}
+	escs := []Escalation{
+		{LeadKey: "same-component-lead", Status: StatusOpen, Stage: StageControl,
+			Requires: PositionRemoteNetwork, Grants: PositionBrowserRenderer,
+			ComponentClass: "com.apple.WebKit.WebContent"},
+		{LeadKey: "other-component-lead", Status: StatusOpen, Stage: StagePrimitive,
+			Requires: PositionRemoteNetwork, Grants: PositionBrowserRenderer,
+			ComponentClass: "com.apple.Safari"},
+	}
+	out := AnnotateChainGapsWithLeads([]ChainGap{gap}, escs)
+	if len(out[0].OpenLeads) != 1 || out[0].OpenLeads[0].LeadKey != "other-component-lead" {
+		t.Fatalf("same-component lead not filtered: %+v", out[0].OpenLeads)
+	}
+}

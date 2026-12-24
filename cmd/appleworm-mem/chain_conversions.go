@@ -25,8 +25,26 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 	// Attach the lead's escalation context (build, evidence, concrete next_mutation) so the plan's
 	// next step is the lead-specific work already queued, not only the generic template shape.
 	escs := map[string]learning.Escalation{}
+	var escList []learning.Escalation
 	for _, e := range learning.ListEscalations("") {
 		escs[e.LeadKey] = e
+		escList = append(escList, e)
+	}
+	// Gap-filling leads that are not links in any candidate chain get no candidate-derived plan.
+	// Emit one from the gap's open leads so the conversion queue covers the composer's biggest
+	// missing transitions, not only leads that already appear in a candidate.
+	haveLead := map[string]bool{}
+	for _, p := range plans {
+		haveLead[learning.LeadRoutingIdentity(p.LeadKey)] = true
+	}
+	gapsWithLeads := learning.AnnotateChainGapsWithLeads(r.Gaps, escList)
+	for _, p := range learning.GapFillConversionPlans(gapsWithLeads, escs, templates, r.Probabilities.ConversionP) {
+		id := learning.LeadRoutingIdentity(p.LeadKey)
+		if haveLead[id] {
+			continue
+		}
+		haveLead[id] = true
+		plans = append(plans, p)
 	}
 	plans = learning.AnnotateConversionPlansWithLeads(plans, escs)
 	// Attach missing-transition demand: a lead whose Requires -> Grants fills a high-EV ChainGap is

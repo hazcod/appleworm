@@ -171,7 +171,7 @@
       "name": "appleworm-exploit-pattern-templates",
       "path": "skills/appleworm-exploit-pattern-templates/SKILL.md",
       "description": "Match new primitives to reusable Apple exploit-shape templates. Use during lead generation, escalation, and when a primitive stalls to find the next conversion step from known patterns.",
-      "sha256": "7c331e9a90c1125280b8995c1f0511a928054c9dd52952f7835ea7dc35a62333"
+      "sha256": "b35a010f851fd0410c5afc17cf85d010491cb10912182e0061d2c047a3de6818"
     },
     {
       "name": "appleworm-external-research-synthesis",

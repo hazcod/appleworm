@@ -116,7 +116,11 @@ func cmdChainGaps(args []string) {
 	for _, g := range gaps {
 		fmt.Printf("  %s -> %s kind=%q victim=%q EV=%.3f blocked=%d only-excluded-providers=%v convert=%q e.g. %s\n", g.From, g.To, g.Kind, g.VictimContext, g.EV, g.BlockedChains, g.OnlyExcludedProviders, g.Convert, g.ExampleChain)
 		for _, l := range g.OpenLeads {
-			fmt.Printf("    open-lead stage=%s rung=%s cap=%s key=%s\n", l.Stage, l.GrantRung, l.GrantCapability, l.LeadKey)
+			cc := ""
+			if l.ComponentClass != "" {
+				cc = " cc=" + l.ComponentClass
+			}
+			fmt.Printf("    open-lead stage=%s rung=%s cap=%s%s key=%s\n", l.Stage, l.GrantRung, l.GrantCapability, cc, l.LeadKey)
 			if l.NextMutation != "" {
 				fmt.Printf("      next=%s\n", l.NextMutation)
 			}

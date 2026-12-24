@@ -14,6 +14,7 @@ type ChainGapLead struct {
 	Status          string `json:"status,omitempty"`
 	GrantRung       string `json:"grant_rung,omitempty"`
 	GrantCapability string `json:"grant_capability,omitempty"`
+	ComponentClass  string `json:"component_class,omitempty"`
 	NextMutation    string `json:"next_mutation,omitempty"`
 }
 
@@ -54,9 +55,11 @@ func truncateOneLine(s string, max int) string {
 }
 
 // AnnotateChainGapsWithLeads copies gaps and attaches open escalation leads whose
-// Requires/Grants match each gap's From/To transition. Leads are sorted by stage
-// progress (highest first), then by lead key, and capped at ChainGapLeadLimit.
-// Input gaps and escalations are not mutated.
+// Requires/Grants match each gap's From/To transition. A lead that shares the gap's
+// victim component class is skipped: the chain composer refuses same-component hops
+// (chainSameComponent), so such a lead cannot actually serve as the missing predecessor.
+// Leads are sorted by stage progress (highest first), then by lead key, and capped at
+// ChainGapLeadLimit. Input gaps and escalations are not mutated.
 func AnnotateChainGapsWithLeads(gaps []ChainGap, escs []Escalation) []ChainGap {
 	out := make([]ChainGap, len(gaps))
 	copy(out, gaps)
@@ -77,27 +80,36 @@ func AnnotateChainGapsWithLeads(gaps []ChainGap, escs []Escalation) []ChainGap {
 			Status:          string(e.Status),
 			GrantRung:       e.GrantRung,
 			GrantCapability: string(e.GrantCapability),
+			ComponentClass:  e.ComponentClass,
 			NextMutation:    truncateOneLine(e.NextMutation, 400),
 		})
 	}
-	for k := range byTransition {
-		ls := byTransition[k]
-		sort.SliceStable(ls, func(i, j int) bool {
-			ri, rj := chainGapStageRank(ls[i].Stage), chainGapStageRank(ls[j].Stage)
-			if ri != rj {
-				return ri > rj
-			}
-			return ls[i].LeadKey < ls[j].LeadKey
-		})
-		if len(ls) > ChainGapLeadLimit {
-			ls = ls[:ChainGapLeadLimit]
-		}
-		byTransition[k] = ls
-	}
 	for i := range out {
 		key := string(out[i].From) + ">" + string(out[i].To)
-		if ls := byTransition[key]; len(ls) > 0 {
-			out[i].OpenLeads = ls
+		ls := byTransition[key]
+		if len(ls) == 0 {
+			continue
+		}
+		eligible := make([]ChainGapLead, 0, len(ls))
+		for _, l := range ls {
+			if out[i].VictimContext != "" && l.ComponentClass != "" &&
+				strings.EqualFold(l.ComponentClass, out[i].VictimContext) {
+				continue
+			}
+			eligible = append(eligible, l)
+		}
+		sort.SliceStable(eligible, func(a, b int) bool {
+			ra, rb := chainGapStageRank(eligible[a].Stage), chainGapStageRank(eligible[b].Stage)
+			if ra != rb {
+				return ra > rb
+			}
+			return eligible[a].LeadKey < eligible[b].LeadKey
+		})
+		if len(eligible) > ChainGapLeadLimit {
+			eligible = eligible[:ChainGapLeadLimit]
+		}
+		if len(eligible) > 0 {
+			out[i].OpenLeads = eligible
 		}
 	}
 	return out
