@@ -193,8 +193,8 @@ func cmdPackageStatus(args []string) {
 		fmt.Fprintln(os.Stderr, "package-status: sent requires -lead (no stable lead is recorded for this package)")
 		os.Exit(2)
 	}
-	if sip := strings.ToLower(strings.TrimSpace(*requiredSIP)); sip != "" && sip != "on" && sip != "off" {
-		fmt.Fprintln(os.Stderr, "package-status: -required-sip must be on or off")
+	if sip := strings.ToLower(strings.TrimSpace(*requiredSIP)); sip != "" && sip != "on" && sip != "off" && !strings.EqualFold(sip, packageStatusClearSentinel) {
+		fmt.Fprintln(os.Stderr, "package-status: -required-sip must be on, off, or NONE (clear)")
 		os.Exit(2)
 	}
 	if packageStatusRequiresValidation(canon) {
