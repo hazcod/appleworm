@@ -357,7 +357,7 @@ These fire automatically before any significant action. A "no" means stop and fi
 
 ## Gate 2 — VERIFY → load apple-verify-gates
 
-Before calling ANYTHING verified, clear the §1–§12 checklist in **apple-verify-gates** (memory-safety also loads **apple-verify-memsafety**). Index: §1 return-code≠proof · §2 SIP-on target-version · §2a MTE→reproduce on the non-MTE host · §3 default runtime (no contrived runner) · §4 zero assumptions · §5/§6 end-to-end + double-verify in a clean env · §7 confirmation bias · §8 recording optional · §9 memory-safety leaf-decode · §10 public-API differential · §11 static reach ≠ reach · §12 oracle validity (`ORACLE_VALID=1` before any absence claim).
+Before calling ANYTHING verified, clear the §1–§12 checklist in **apple-verify-gates** (memory-safety also loads **apple-verify-memsafety**). Index: §1 return-code≠proof · §2 SIP-on target-version · §2a MTE→reproduce on the SIP-on Tart VM (non-MTE guest) · §3 default runtime (no contrived runner) · §4 zero assumptions · §5/§6 end-to-end + double-verify in a clean env · §7 confirmation bias · §8 recording optional · §9 memory-safety leaf-decode · §10 public-API differential · §11 static reach ≠ reach · §12 oracle validity (`ORACLE_VALID=1` before any absence claim).
 
 ## Gate 3 — RED TEAM → load apple-red-team
 
