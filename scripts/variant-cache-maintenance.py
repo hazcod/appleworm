@@ -708,7 +708,10 @@ def host_build_version() -> str:
 
 
 def tart_base_builds() -> Set[str]:
-    """Builds that already have a Tart base; their raw restore IPSWs are redundant (re-downloadable) and reclaimable."""
+    """Builds whose Tart base ACTUALLY EXISTS in `tart list` (not merely declared in lab-resources);
+    only an existing base makes its raw restore IPSW redundant/reclaimable. A declared-but-unbuilt
+    base keeps its raw IPSW as the rebuild source. Fails closed: if `tart list` is unreadable, no
+    base is treated as existing, so no raw restore IPSW is ever deleted as redundant."""
     appleworm_mem = ROOT / "bin" / "appleworm-mem"
     if not appleworm_mem.exists():
         return set()
@@ -720,9 +723,21 @@ def tart_base_builds() -> Set[str]:
     tart = payload.get("tart") if isinstance(payload, dict) else None
     tart = tart if isinstance(tart, dict) else {}
     rows = [row for row in (tart.get("bases") or []) if isinstance(row, dict)]
-    if isinstance(tart.get("verification_target"), dict):
-        rows.append(tart["verification_target"])
-    return {str(row.get("build") or "").strip().upper() for row in rows} - {""}
+    tart_bin = next((p for p in ("/opt/homebrew/bin/tart", "/usr/local/bin/tart") if os.path.exists(p)), "tart")
+    try:
+        live_raw = json.loads(subprocess.check_output([tart_bin, "list", "--format", "json"], text=True, timeout=30))
+    except Exception as exc:
+        log(f"WARN: `tart list` unavailable; cannot confirm which declared Tart bases exist on disk, so no raw restore IPSW is treated as redundant: {exc}")
+        return set()
+    live = {str(r.get("Name") or "").strip() for r in live_raw if isinstance(r, dict)} - {""} if isinstance(live_raw, list) else set()
+    out: Set[str] = set()
+    for row in rows:
+        names = {str(row.get("name") or "").strip(), *(str(n).strip() for n in (row.get("old_names") or []))} - {""}
+        if names & live:
+            build = str(row.get("build") or "").strip().upper()
+            if build:
+                out.add(build)
+    return out
 
 
 def pinned_restore_builds() -> Set[str]:

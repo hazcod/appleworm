@@ -1001,5 +1001,59 @@ class VariantCacheMaintenanceTests(unittest.TestCase):
                 mod.shutil.rmtree = original_rmtree
 
 
+class TartBaseBuildsLiveIntersection(unittest.TestCase):
+    # Regression: a raw restore IPSW is "tart-base-exists-redundant" only when the base ACTUALLY
+    # exists in `tart list`, never merely because it is declared in lab-resources (that deleted the
+    # 27.3 26C5047e restore IPSW for a base that was never built).
+    def _load(self):
+        spec = importlib.util.spec_from_file_location("vcm_tbb_" + str(time.time_ns()), SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _stage(self, mod, lab, live_or_exc):
+        import types
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "bin").mkdir(parents=True)
+        (tmp / "bin" / "appleworm-mem").write_text("#!/bin/sh\n")
+        mod.ROOT = tmp
+        def fake_check_output(argv, *a, **k):
+            joined = " ".join(str(x) for x in argv)
+            if "lab-resources" in joined:
+                return json.dumps(lab)
+            if "list" in joined:
+                if isinstance(live_or_exc, Exception):
+                    raise live_or_exc
+                return json.dumps(live_or_exc)
+            raise AssertionError("unexpected argv: " + joined)
+        mod.subprocess = types.SimpleNamespace(check_output=fake_check_output)
+
+    def test_declared_base_absent_from_tart_list_is_not_redundant(self):
+        mod = self._load()
+        lab = {"tart": {"bases": [
+            {"name": "macos-27.3-26c5047e-sipon", "build": "26C5047e"},
+            {"name": "macos-27.4-26d5036l-sipon", "build": "26D5036l"},
+        ]}}
+        live = [{"Name": "macos-27.4-26d5036l-sipon"}, {"Name": "avhs-vm-123"}]
+        self._stage(mod, lab, live)
+        self.assertEqual(mod.tart_base_builds(), {"26D5036L"})
+
+    def test_tart_list_unavailable_fails_closed(self):
+        mod = self._load()
+        lab = {"tart": {"bases": [{"name": "macos-27.3-26c5047e-sipon", "build": "26C5047e"}]}}
+        self._stage(mod, lab, OSError("tart missing"))
+        self.assertEqual(mod.tart_base_builds(), set())
+
+    def test_old_name_match_counts_as_live(self):
+        mod = self._load()
+        lab = {"tart": {"bases": [
+            {"name": "macos-27.4-26d5036l-sipon", "old_names": ["macos-27.4-26d5036l"], "build": "26D5036l"},
+        ]}}
+        live = [{"Name": "macos-27.4-26d5036l"}]
+        self._stage(mod, lab, live)
+        self.assertEqual(mod.tart_base_builds(), {"26D5036L"})
+
+
 if __name__ == "__main__":
     unittest.main()
