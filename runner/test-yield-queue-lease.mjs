@@ -4472,8 +4472,10 @@ assert.equal(calls.some((c) => c.args[0] === "lease" && c.args.includes("yield:f
 
 {
   const start = source.indexOf("function modelOutcomeForAttempt(");
-  const end = source.indexOf("\nfunction appendModelOutcomeEvent(", start);
-  assert.ok(start >= 0 && end > start, "model outcome consistency guard must exist before the publisher");
+  // appendModelOutcomeEvent moved to ./model-outcome.mjs (commit 7675b25); the guard
+  // modelOutcomeForAttempt stays here, bounded by the next function declaration.
+  const end = source.indexOf("\nfunction providerFailureClassForAttempt(", start);
+  assert.ok(start >= 0 && end > start, "modelOutcomeForAttempt guard must be extractable (bounded by providerFailureClassForAttempt)");
   const classify = new Function(`${source.slice(start, end)}\nreturn modelOutcomeForAttempt;`)();
   const capped = classify({ had_progress: true, findings: 1 }, true, false, "");
   assert.equal(capped.outcome, "provider-no-work");

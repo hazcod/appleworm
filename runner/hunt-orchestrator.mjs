@@ -7828,8 +7828,16 @@ function runCappedWorkTick() {
     console.log(`[capped-work] crash-audit skipped: ${e?.message || e}`);
   }
   try {
-    const next = execText(MEM, ["yield-plan", "next", "-n", "3"], MEM_CMD_TIMEOUT_MS);
-    console.log(`[capped-work] yield-plan next: ${clipText(next, 800)}`);
+    // Reuse the shared last-known-good yield cache (same reader the main hunt
+    // path uses: yieldQueueRows) for this informational preview instead of the
+    // live 60-130s producer. The direct execText(yield-plan next) call timed out
+    // at MEM_CMD_TIMEOUT_MS every capped tick (measured 67x -> "skipped" spam);
+    // the cache returns warm rows fast and degrades gracefully.
+    const rows = yieldQueueRows(3);
+    const preview = Array.isArray(rows) && rows.length
+      ? compactYieldNextPromptRows(rows, 3)
+      : "(bounty-yield next queue empty)";
+    console.log(`[capped-work] yield-plan next: ${clipText(preview, 800)}`);
   } catch (e) {
     console.log(`[capped-work] yield-plan next skipped: ${e?.message || e}`);
   }
