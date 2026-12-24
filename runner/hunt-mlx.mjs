@@ -57,8 +57,11 @@ function nonNegativeInt(value, fallback) {
 
 const CYCLES = nonNegativeInt(process.env.APPLEWORM_CYCLES, 0);
 // MLX turns are expensive (30B quality ~5-15 tok/s). Keep the default budget
-// tight so the model is forced to act rather than endlessly context-gather.
-const MAX_TURNS = Math.min(positiveInt(process.env.APPLEWORM_MAX_TURNS, 16), 120);
+// tight so the model is forced to act rather than endlessly context-gather, but
+// leave room to close: a conversion cycle spends ~14 turns reading the PoC and
+// running verify-vm, then needs turns to observe + done/escalate. 16 hit the cap
+// right after verify-vm and recorded nothing; 24 gives the closing turns.
+const MAX_TURNS = Math.min(positiveInt(process.env.APPLEWORM_MAX_TURNS, 24), 120);
 const MEM_CMD_TIMEOUT_MS = positiveInt(process.env.APPLEWORM_MEM_CMD_TIMEOUT_MS, 45000);
 const PROMPT_MEM_MAX = positiveInt(process.env.APPLEWORM_PROMPT_MEM_MAX, 4000);
 // MLX fallback hunt cycles need a model that actually emits tool_calls through
