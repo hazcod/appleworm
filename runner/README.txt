@@ -18,7 +18,7 @@ Setup
 
 2. Ensure Claude CLI auth exists for the subscription path (`claude login` or `claude setup-token`). The runner removes `ANTHROPIC_API_KEY` so it does not fall onto the low-TPM API-key path.
 
-3. Ensure Codex CLI auth exists on the M2 for fallback breadth cycles:
+3. Ensure Codex CLI auth exists on the runtime host for fallback breadth cycles:
 
    `codex login`
 

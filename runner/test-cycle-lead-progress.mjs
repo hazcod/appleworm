@@ -91,7 +91,7 @@ try {
   assert.equal(progress.had_progress, true, "reward change is a state change");
 
   // 2026-10-17: a reworded free-text strategy on an otherwise identical outcome row must NOT count as
-  // progress (358 distinct strategy strings on the M2 inflated 81% of cycles to "progress").
+  // progress (358 distinct strategy strings on the runtime host inflated 81% of cycles to "progress").
   writeRows("outcomes.jsonl", [
     { ...oc, unix: 1000, strategy: "apple-cve-variant diff pass one" },
     { ...oc, unix: cycleStart + 30, strategy: "totally different wording, same typed state" },

@@ -30,7 +30,7 @@ const hunterProbeFeedback = {
   unix: 110,
   detail: "WARN: live hunter workers detail=process probe unavailable fingerprint=live hunter workers resolution_key=doctor:live hunter workers",
   reproduce: "launchctl print system/com.appleworm.hunt 2>&1; launchctl print system/com.appleworm.overseer 2>&1; pgrep -fl 'runner/(hunt-(orchestrator|claude)|overseer).mjs'; appleworm-mem doctor",
-  resolver: "inspect launchd/process/git state on the M2 runtime; restart or repair the source/deploy path; verify with appleworm-mem doctor",
+  resolver: "inspect launchd/process/git state on the runtime host; restart or repair the source/deploy path; verify with appleworm-mem doctor",
   note: "runner/hunt-orchestrator.mjs remains the source surface named by the feedback text",
 };
 fs.writeFileSync(path.join(root, "data", "learning", "feedback.jsonl"), `${JSON.stringify(hunterProbeFeedback)}\n`);

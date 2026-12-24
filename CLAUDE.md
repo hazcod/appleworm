@@ -1,6 +1,6 @@
 # Apple Security Research — Rules of Engagement
 
-Canonical rulebook for the APPLEWORM autonomous hunter, read at the start of every cycle alongside `./AGENTS.md`. This is the always-on **core**: the judgment that prevents a bad submission. The detailed phase PROCEDURES live in `./skills/<name>/SKILL.md`, loaded per the hunter prompt's Class→skill router (see "Skill load-triggers"). **This core is mirrored from the interactive `apple/AGENTS.md`** — keep the two in sync; changes deploy here via `scripts/deploy-m2.sh`. M2 may improve itself, but durable self-authored skill deltas belong in `skills.local/` on the runtime root, not in the mirrored canonical `skills/` tree. `scripts/deploy-m2.sh` snapshots live skill edits into `skills.local/` before refreshing the mirror, then replays `skills.local/` into the active `skills/` tree so local improvements survive redeploys without polluting the source mirror.
+Canonical rulebook for the APPLEWORM autonomous hunter, read at the start of every cycle alongside `./AGENTS.md`. This is the always-on **core**: the judgment that prevents a bad submission. The detailed phase PROCEDURES live in `./skills/<name>/SKILL.md`, loaded per the hunter prompt's Class→skill router (see "Skill load-triggers"). **This core is mirrored from the interactive `apple/AGENTS.md`** — keep the two in sync; changes deploy here via `scripts/deploy-m2.sh`. The hunter may improve itself, but durable self-authored skill deltas belong in `skills.local/` on the runtime root, not in the mirrored canonical `skills/` tree. `scripts/deploy-m2.sh` snapshots live skill edits into `skills.local/` before refreshing the mirror, then replays `skills.local/` into the active `skills/` tree so local improvements survive redeploys without polluting the source mirror.
 
 Documentation tiers: standing orders live here and in `AGENTS.md`; architecture
 and seam design live in `docs/architecture.md`, `docs/appleworm-seams.md`, and
@@ -9,9 +9,9 @@ procedures live in `skills/<name>/SKILL.md`.
 
 ## APPLEWORM Runtime Host
 
-The live APPLEWORM hunter/overseer belongs on the M2 remote, not an interactive local checkout. Treat `m2:<runtime-root>` as the runtime root. `<runtime-root>` is the APPLEWORM checkout the hunter and overseer run from on the M2; the hunter prompt's RUNTIME HOST FACT line names the concrete path and hostname, so a cycle running in that checkout is on the runtime host even if the hostname is not literally `m2`. If an operator asks to enable, re-enable, start, restart, or check "APPLEWORM", "the hunter", or "the overseer", operate on the M2 unless they explicitly say local/current host. Keep non-M2 staging checkouts disabled with `data/APPLEWORM_LOCAL_DISABLED` unless the operator explicitly asks to run APPLEWORM there.
+The live APPLEWORM hunter/overseer belongs on the current runtime host (blastoise `~/appleworm`; the M2 was retired 2026-12-23), not an interactive local checkout. Treat `<runtime-host>:<runtime-root>` as the runtime root. `<runtime-root>` is the APPLEWORM checkout the hunter and overseer run from on that host; the hunter prompt's RUNTIME HOST FACT line names the concrete path and hostname, so a cycle running in that checkout is on the runtime host whatever the concrete hostname. If an operator asks to enable, re-enable, start, restart, or check "APPLEWORM", "the hunter", or "the overseer", operate on the current runtime host (blastoise `~/appleworm`) unless they explicitly say local/current host. Keep non-runtime-host staging checkouts disabled with `data/APPLEWORM_LOCAL_DISABLED` unless the operator explicitly asks to run APPLEWORM there.
 
-Any rulebook Markdown change that affects the autonomous loop (`AGENTS.md`, `CLAUDE.md`, or relevant skill docs) is incomplete until the corresponding file is pushed to `<runtime-root>` on the M2 and the M2 hunter/overseer state is verified.
+Any rulebook Markdown change that affects the autonomous loop (`AGENTS.md`, `CLAUDE.md`, or relevant skill docs) is incomplete until the corresponding file is pushed to `<runtime-root>` on the runtime host and the runtime-host hunter/overseer state is verified.
 
 APPLEWORM submission lifecycle state is authoritative on the runtime-host checkout, not on the interactive local checkout. `PACKAGE_STATUS.json`, sent/suppressed/duplicate decisions, research-intel submission markers, package readiness notifier state, and retackle notifier state must be updated on the runtime host before an operator-facing "done" claim. Local/current-machine copies are scratch for package editing, portal text review, and `~/Downloads/` attachment staging; mirror or re-pull local state only after the runtime-host state is correct. If the runtime host is unreachable, say the lifecycle update is not done. Do not hardcode runtime hostnames or absolute runtime paths into source tools; use the rulebook runtime-host rule, configured remotes, or operator workflow scripts.
 
@@ -142,7 +142,7 @@ A re-queued high-value surface is meaningless if the hunter never visits its pay
 
 ### Ledger hygiene
 - `data/submitted_surfaces.json`, `data/submitted_surfaces_portal_*.json`, and `data/learning/suppress.json` MUST exist, be in sync across hosts, and be committed/clean before any deploy. A missing or dirty submitted-surfaces ledger silently disables the crash/flag gate and `packageFinding` dedup, causing submitted/dead arms to re-rank at their frozen mean.
-- Before each deploy: `git status --short data/submitted_surfaces.json data/submitted_surfaces_portal_*.json internal/huntstrategy/learning/feedback.go`. If dirty, reconcile with the operator/M2 ground truth; do not deploy with stale ledgers.
+- Before each deploy: `git status --short data/submitted_surfaces.json data/submitted_surfaces_portal_*.json internal/huntstrategy/learning/feedback.go`. If dirty, reconcile with the operator/runtime-host ground truth; do not deploy with stale ledgers.
 - Any change to these ledgers must be accompanied by a note naming the ticket or reason; unexplained drift is a blocker.
 
 ## False-positive memory — KILLED-FP
@@ -172,7 +172,7 @@ A missing but feasible prerequisite is an action, not a terminal blocker or hard
 
 Load the matching skill BEFORE the phase — it carries the detailed checklist this core only summarizes:
 - **feedback-loop-optimizer** — at the start of every hunt/self-improvement cycle and whenever writing outcomes to memory: typed action → cheap filter → external oracle/checker → observation with objective stop_rule, progress marker for time/proactive loops, structured provenance/state, bounded parallelism, and durable memory write.
-- **apple-verify-gates** — before calling ANY finding verified/ready: the §1–§12 VERIFY checklist (return-code≠proof, SIP-on target-version, MTE→reproduce on M2, default runtime, end-to-end + double-verify, public-API differential, static reach ≠ reach, oracle validity).
+- **apple-verify-gates** — before calling ANY finding verified/ready: the §1–§12 VERIFY checklist (return-code≠proof, SIP-on target-version, MTE→reproduce in a SIP-on Tart VM (non-MTE guest), default runtime, end-to-end + double-verify, public-API differential, static reach ≠ reach, oracle validity).
 - **apple-verify-memsafety** — before claiming any OOB / UAF / heap / stack / type-confusion primitive (caller trace 2+ frames, `malloc_size`, ObjC msgSend, NULL-deref vs write, IOKit `IOExternalMethodArguments` ABI table, decode read-vs-write).
 - **apple-red-team** — before calling anything submittable (the 15 rejection angles, counter-argument rule, anti-pattern traps, the loop's false-positive taxonomy).
 - **apple-submission-report** — when writing, finishing, reviewing, or opening `apple/REPORT.md`, drafting portal copy, or assembling the Apple upload ZIP under `apple/` (report structure, ZIP/Xcode rules, evidence-claim mapping, file audit, cadence, resubmission, PoC standards, cleanup, pre-submit checklist). Load for report work even when the request does not say package or ZIP.
@@ -218,7 +218,7 @@ Corollary — prefer default-OPEN to a hand-maintained whitelist. A filter that 
 7. Recoverable DoS without boundary bypass = NEG / out of scope.
 8. PoC must run in the target's default runtime, not a contrived runner (shrunken pthread, lowered rlimit, GuardMalloc, DYLD_INSERT).
 9. If Target Flags apply, push for the flag (or a 300%-sure hard wall) before calling the finding ready; a `FLAG_CAPTURED` must be produced by the primitive crossing the boundary, never read in-process and embedded.
-10. MTE tag-fault on the M5 host != unexploitable — reproduce on the non-MTE M2 (§2a).
+10. MTE tag-fault on the M5 host != unexploitable — reproduce in a SIP-on Tart VM (non-MTE guest) (§2a).
 11. Subagent/loop "NEG / can't-reach / hardened" = untrusted too — break the wall yourself before folding. Verify the WIN as hard as the wall.
 12. A CONTROLLED OOB READ (attacker controls the read address) is an arbitrary-read primitive (commpage-user capturable + info-leak), NOT recoverable DoS — steer it to a secret AND surface the value before classifying as DoS.
 
@@ -324,7 +324,7 @@ These fire automatically before any significant action. A "no" means stop and fi
 - **Goal visible?** State the objective in one line and have a written plan/todo before touching anything.
 - **Loop bounded?** Before risky/expensive work, name the structured loop state: lead, lease, objective, stage, next action, cheap filter, external checker/oracle, expected artifact, objective stop rule, progress marker, parallel group, and cleanup/release action. Time/proactive loops need artifact/counter/typed-row/state-delta marker that changes before next iteration; no-change means paired observation plus stop/pivot/repair. "Until done/confident" is not a stop rule.
 - **Maker/checker separated?** The worker that proposes, mutates, or runs the target cannot be the final verifier of its own claim. Completion needs deterministic output, a Gate-0 artifact, package lint, Target Flag audit, or a checker subagent reviewing produced artifacts.
-- **Right host?** Mutating work belongs on the M2 runtime root unless the operator explicitly asked for local. Non-M2 checkouts stay disabled via `data/APPLEWORM_LOCAL_DISABLED`.
+- **Right host?** Mutating work belongs on the runtime host (blastoise `~/appleworm`) unless the operator explicitly asked for local. Non-runtime-host checkouts stay disabled via `data/APPLEWORM_LOCAL_DISABLED`.
 - **Provenance loaded?** Before trusting cross-pass evidence, source diffs, generated repros, duplicate suppression, stale negative verdicts, or package readiness, load `appleworm-pass-provenance`.
 - **Gate 0 artifact?** A finding ships only with a runtime artifact from a distinct victim across a real boundary. Static-only, harness-only, or same-process captures are HOLD/NEG.
 - **Omission differential run?** On any surface with sibling leaves (XPC/MIG selectors, parser field-handlers, daemon entry points, dispatch arms, entitlement/consent gates), diff which siblings enforce a check and which skip it BEFORE any dead/hardened/NEG verdict. The highest-value bugs are negative space — an innocent-looking leaf missing the guard its siblings have (hotd0g, CVE-2026-84556); positive-space scanners (sinks, fortify-density, variant-diff) are blind to it. Load `negative-space-differential`.
@@ -357,7 +357,7 @@ These fire automatically before any significant action. A "no" means stop and fi
 
 ## Gate 2 — VERIFY → load apple-verify-gates
 
-Before calling ANYTHING verified, clear the §1–§12 checklist in **apple-verify-gates** (memory-safety also loads **apple-verify-memsafety**). Index: §1 return-code≠proof · §2 SIP-on target-version · §2a MTE→reproduce on the non-MTE M2 · §3 default runtime (no contrived runner) · §4 zero assumptions · §5/§6 end-to-end + double-verify in a clean env · §7 confirmation bias · §8 recording optional · §9 memory-safety leaf-decode · §10 public-API differential · §11 static reach ≠ reach · §12 oracle validity (`ORACLE_VALID=1` before any absence claim).
+Before calling ANYTHING verified, clear the §1–§12 checklist in **apple-verify-gates** (memory-safety also loads **apple-verify-memsafety**). Index: §1 return-code≠proof · §2 SIP-on target-version · §2a MTE→reproduce on the non-MTE host · §3 default runtime (no contrived runner) · §4 zero assumptions · §5/§6 end-to-end + double-verify in a clean env · §7 confirmation bias · §8 recording optional · §9 memory-safety leaf-decode · §10 public-API differential · §11 static reach ≠ reach · §12 oracle validity (`ORACLE_VALID=1` before any absence claim).
 
 ## Gate 3 — RED TEAM → load apple-red-team
 

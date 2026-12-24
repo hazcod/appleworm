@@ -24,7 +24,7 @@ Record:
 - FAR CLASS (the objective ceiling read): tiny/NULL (< 0x1000, e.g. `0x28` = base 0 + field offset) = null-class, almost always dead — you can't map the zero page so no groom lands, and a UAF faulting tiny is a null-out deref in a UAF's clothes; page-aligned (low 12 bits zero) = a real OOB/UAF at a chunk boundary; attacker-scaled (low bits encode `index*elem`, ≤2 distinct nibbles, e.g. `0x…4169` = your `0x41` fill + a field offset) = a STEERABLE unchecked index, the strongest. "Controlled" means you can MOVE the fault by changing input (`0x414141414169`), not that attacker bytes merely appear (`0x28`). A null-class fault upgrades only if you can name the exact mechanism in one sentence.
 - OS build, SIP state, default runtime
 
-> Silent heap OOB (no fault at the store, common on the non-MTE M2)? Re-run the lab under `libgmalloc` (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) or `MallocStackLogging`+`malloc_history` to force a precise guard-page fault AT the overflowing store and recover the victim chunk's alloc backtrace + `malloc_size`. LAB localization ONLY — never the shipped artifact (that runner is a §3 NEG *as evidence*; in the lab it is a triage tool).
+> Silent heap OOB (no fault at the store, common on a non-MTE target)? Re-run the lab under `libgmalloc` (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) or `MallocStackLogging`+`malloc_history` to force a precise guard-page fault AT the overflowing store and recover the victim chunk's alloc backtrace + `malloc_size`. LAB localization ONLY — never the shipped artifact (that runner is a §3 NEG *as evidence*; in the lab it is a triage tool).
 
 ## 2. Prove Input Control
 Vary one structured field at a time:
@@ -40,7 +40,7 @@ Try at least:
 - write target with readback or visible state change
 - GROUND-TRUTH the control (beats capturing `0x41414141`, which anyone can put anywhere): preflight-read a PER-BOOT kernel value a reviewer can independently read, record it WITH the boot-session id BEFORE you trigger (unrecoverable after); arrange the bug so a deterministic function of that value and your input lands in the faulting register/address; trigger, read FAR; publish the recompute recipe (e.g. `TARGET = ((REF & 0xFFFFFFFF) + 0x10000) & 0xFFFFFFFF`) so the reviewer re-derives the target and matches it against FAR. The per-boot nature kills the stale/hardcoded/coincidence objection; state the field mask honestly (which bits you actually control).
 - alternate delivery path into a distinct victim
-- non-MTE M2 run for MTE/tag-fault artifacts
+- non-MTE target run for MTE/tag-fault artifacts: a Tart VM guest (verified 2026-12-23 on an M5 Ultra host, host FEAT_MTE=1: the configured SIP-on guest `macos-27.4-26d5036l-sipon` reports FEAT_MTE=0; ) via `verify-vm -base macos-27.4-26d5036l-sipon -run <poc>`; `mte-status` reports the host bits and the workaround
 
 ## 4. Hard Wall
 A dead/NEG note needs: decoded instruction, control experiment, two alternate shapers or delivery paths, fresh IPS/log, and root cause. Same-process library crash is root-cause only unless reproduced in a real consumer across a boundary.

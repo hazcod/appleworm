@@ -57,7 +57,7 @@ Required artifact (one of):
 - A `dtrace` probe or kernel log line showing the kext leaf executed with attacker-controlled bytes from the mounted image.
 - A controlled kernel memory disclosure capture (leaked bytes the attacker could not supply) with the kext on the read path.
 
-SIP-on target required. MTE tag-fault on the M5 host is not sufficient — reproduce on the non-MTE M2 per `apple-verify-gates` §2a.
+SIP-on target required. MTE tag-fault on the M5 host is not sufficient — reproduce on the non-MTE target per `apple-verify-gates` §2a.
 
 ## 6. Known walls
 

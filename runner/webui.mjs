@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// APPLEWORM Control Plane — live web dashboard. Read-only browser over the M2 runtime: overview/progress,
+// APPLEWORM Control Plane — live web dashboard. Read-only browser over the runtime host: overview/progress,
 // leads backlog + worked leads (drill-down), live logs, components (daemon zoo), improvements log
 // (meta-evolve + commits), pipeline/queue, and per-lead debug. Self-contained: reads files + shells to
 // appleworm-mem. Bind on the tailnet so the operator can browse at http://<m2>:7070/.

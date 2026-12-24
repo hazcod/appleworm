@@ -4033,6 +4033,76 @@ def test_launchd_running_true_when_state_running(monkeypatch):
     assert mod.launchd_running("system/com.appleworm.overseer") is True
 
 
+def _scheduled_idle_print(out_log, err_log, exit_code=0, interval=3600):
+    return (
+        "gui/501/com.appleworm.mlx-overseer = {\n"
+        "\tstate = not running\n"
+        "\tstdout path = %s\n"
+        "\tstderr path = %s\n"
+        "\truns = 10\n"
+        "\tlast exit code = %s\n"
+        "\trun interval = %s seconds\n"
+        "}\n" % (out_log, err_log, exit_code, interval)
+    )
+
+
+def test_launchd_scheduled_idle_true_for_interval_job_with_fresh_pass(tmp_path, monkeypatch):
+    # Observed 2026-12-23..24: the runtime-host overseer is a gui LaunchAgent with
+    # RunAtLoad=false + StartInterval=3600 and no KeepAlive, so between hourly passes no
+    # overseer.mjs process exists and self-audit reported CRIT overseer DEAD.
+    mod = load_self_audit()
+    out_log = tmp_path / "overseer.out.log"
+    err_log = tmp_path / "overseer.err.log"
+    now = 1798086363
+    err_log.write_text("[overseer] session-start unix=%d iso=... pid=1 head=abc\n" % (now - 600))
+    monkeypatch.setattr(mod, "sh", lambda *a, **k: _scheduled_idle_print(str(out_log), str(err_log)))
+    assert mod.launchd_scheduled_idle("gui/501/com.appleworm.mlx-overseer", now_unix=now) is True
+
+
+def test_launchd_scheduled_idle_false_on_nonzero_exit(tmp_path, monkeypatch):
+    # Opposite edge: a failed pass keeps the DEAD path even with a fresh session-start.
+    mod = load_self_audit()
+    out_log = tmp_path / "overseer.out.log"
+    err_log = tmp_path / "overseer.err.log"
+    now = 1798086363
+    err_log.write_text("[overseer] session-start unix=%d\n" % (now - 600))
+    monkeypatch.setattr(mod, "sh", lambda *a, **k: _scheduled_idle_print(str(out_log), str(err_log), exit_code=1))
+    assert mod.launchd_scheduled_idle("gui/501/com.appleworm.mlx-overseer", now_unix=now) is False
+
+
+def test_launchd_scheduled_idle_false_when_session_start_stale(tmp_path, monkeypatch):
+    # Opposite edge: no pass started within interval+grace -> genuinely stalled.
+    mod = load_self_audit()
+    out_log = tmp_path / "overseer.out.log"
+    err_log = tmp_path / "overseer.err.log"
+    now = 1798086363
+    err_log.write_text("[overseer] session-start unix=%d\n" % (now - 3600 - mod.OVERSEER_SCHEDULED_IDLE_GRACE_SEC - 1))
+    monkeypatch.setattr(mod, "sh", lambda *a, **k: _scheduled_idle_print(str(out_log), str(err_log)))
+    assert mod.launchd_scheduled_idle("gui/501/com.appleworm.mlx-overseer", now_unix=now) is False
+
+
+def test_launchd_scheduled_idle_false_without_run_interval(tmp_path, monkeypatch):
+    # Opposite edge: a non-interval (KeepAlive-style) job has no run interval and must not
+    # be treated as scheduled-idle.
+    mod = load_self_audit()
+    out_log = tmp_path / "overseer.out.log"
+    err_log = tmp_path / "overseer.err.log"
+    now = 1798086363
+    err_log.write_text("[overseer] session-start unix=%d\n" % (now - 60))
+    text = _scheduled_idle_print(str(out_log), str(err_log)).replace("run interval = 3600 seconds\n", "")
+    monkeypatch.setattr(mod, "sh", lambda *a, **k: text)
+    assert mod.launchd_scheduled_idle("gui/501/com.appleworm.mlx-overseer", now_unix=now) is False
+
+
+def test_overseer_process_live_counts_scheduled_idle_mlx_overseer(monkeypatch):
+    mod = load_self_audit()
+    monkeypatch.setattr(mod, "critical_proc_alive", lambda pat: False)
+    monkeypatch.setattr(mod, "launchd_running", lambda label: False)
+    monkeypatch.setattr(mod, "overseer_lock_held", lambda: False)
+    monkeypatch.setattr(mod, "launchd_scheduled_idle", lambda label: True)
+    assert mod.overseer_process_live() is True
+
+
 def test_critical_proc_alive_reports_unknown_when_both_scans_are_killed(monkeypatch):
     mod = load_self_audit()
 
@@ -7686,36 +7756,6 @@ def test_unstageable_base_sweep_surfaces_downgrades_and_errors(tmp_path):
     assert mod.check_unstageable_base_sweep(root=str(tmp_path))[0] == "WARN"
 
 
-if __name__ == "__main__":
-    collected = {name for name, fn in globals().items() if name.startswith("test_") and callable(fn)}
-    uncollected = sorted(_declared_test_names() - collected)
-    if uncollected:
-        raise SystemExit(
-            "test_self_audit: %d test(s) are declared after the runner and would never execute: %s\n"
-            "Move the `if __name__ == \"__main__\":` block back to the END of the file."
-            % (len(uncollected), ", ".join(uncollected))
-        )
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            kwargs = {}
-            monkeypatch = None
-            tmpdir = None
-            params = inspect.signature(fn).parameters
-            if "tmp_path" in params:
-                tmpdir = tempfile.TemporaryDirectory(prefix="appleworm-self-audit-test-")
-                kwargs["tmp_path"] = Path(tmpdir.name)
-            if "monkeypatch" in params:
-                monkeypatch = DirectMonkeyPatch()
-                kwargs["monkeypatch"] = monkeypatch
-            try:
-                fn(**kwargs)
-            finally:
-                if monkeypatch is not None:
-                    monkeypatch.undo()
-                if tmpdir is not None:
-                    tmpdir.cleanup()
-
-
 def _headroom_log(tmp_path, now_unix, rows):
     import time as _t
     lines = []
@@ -7770,3 +7810,33 @@ def test_frame_rotation_holds_prefer_memory_while_memcorrupt_starved():
         assert idx == (cur + 1) % len(seq) and focus == seq[idx] and held is False
     # no memcorrupt hunt ever recorded (age 1e9) counts as starved
     assert mod.frame_rotation_target(0, 1e9)[1] == "prefer-memory"
+
+
+if __name__ == "__main__":
+    collected = {name for name, fn in globals().items() if name.startswith("test_") and callable(fn)}
+    uncollected = sorted(_declared_test_names() - collected)
+    if uncollected:
+        raise SystemExit(
+            "test_self_audit: %d test(s) are declared after the runner and would never execute: %s\n"
+            "Move the `if __name__ == \"__main__\":` block back to the END of the file."
+            % (len(uncollected), ", ".join(uncollected))
+        )
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            kwargs = {}
+            monkeypatch = None
+            tmpdir = None
+            params = inspect.signature(fn).parameters
+            if "tmp_path" in params:
+                tmpdir = tempfile.TemporaryDirectory(prefix="appleworm-self-audit-test-")
+                kwargs["tmp_path"] = Path(tmpdir.name)
+            if "monkeypatch" in params:
+                monkeypatch = DirectMonkeyPatch()
+                kwargs["monkeypatch"] = monkeypatch
+            try:
+                fn(**kwargs)
+            finally:
+                if monkeypatch is not None:
+                    monkeypatch.undo()
+                if tmpdir is not None:
+                    tmpdir.cleanup()

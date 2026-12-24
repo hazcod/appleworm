@@ -1,4 +1,4 @@
-// APPLEWORM local model client (mlx-lm on the M2, OpenAI-compatible endpoint).
+// APPLEWORM local model client (mlx-lm on the runtime host, OpenAI-compatible endpoint).
 //
 // POLICY — LOCAL-FIRST for capped-fallback survival. This module supports two modes:
 //   1. Advisory helpers (default): do legwork that doesn't need frontier cognition — summarize /
@@ -19,7 +19,9 @@
 // returns null so the caller falls back to its deterministic/frontier path — a helper, never a dependency.
 
 const ENABLED = process.env.APPLEWORM_LOCAL_LLM === "1";
-const BASE = (process.env.APPLEWORM_LOCAL_LLM_URL || "http://127.0.0.1:8899/v1").replace(/\/+$/, "");
+// DeepSeek oMLX endpoint (GLM :8899 retired 2026-12-24). SSOT: the ONE default, imported by mlx-agent.mjs so the port cannot drift again.
+export const DEFAULT_LOCAL_LLM_URL = "http://127.0.0.1:8900/v1";
+const BASE = (process.env.APPLEWORM_LOCAL_LLM_URL || DEFAULT_LOCAL_LLM_URL).replace(/\/+$/, "");
 export const FAST_MODEL = process.env.APPLEWORM_LOCAL_LLM_FAST_MODEL || "mlx-community/Qwen2.5-14B-Instruct-4bit";
 export const QUALITY_MODEL = process.env.APPLEWORM_LOCAL_LLM_QUALITY_MODEL || "mlx-community/Qwen3-Coder-30B-A3B-Instruct-3bit";
 const DEFAULT_MODEL = process.env.APPLEWORM_LOCAL_LLM_MODEL || FAST_MODEL;
@@ -37,22 +39,41 @@ export function localLLMEnabled() { return ENABLED; }
 export function localLLMBase() { return BASE; }
 export function localLLMModel(profile = "default") { return modelFor(profile); }
 
+// Transient oMLX statuses worth a short poll-and-retry: 507 (the model was evicted under the
+// memory ceiling — the GLM<->DeepSeek co-residency sawtooth; oMLX pages it back in), 503/429
+// (server busy). Retrying absorbs the sawtooth instead of failing the whole hunt cycle, which
+// would KeepAlive-respawn and re-send the full ~11K-token prompt (more load, worse). Tuned via
+// APPLEWORM_LOCAL_LLM_RETRY_MAX / _RETRY_BASE_MS. Default: 6 retries, linear 3/6/9/12/15/18s (~63s window).
+const RETRY_STATUSES = new Set([507, 503, 429]);
+const RETRY_MAX = intEnv(process.env.APPLEWORM_LOCAL_LLM_RETRY_MAX, 6);
+const RETRY_BASE_MS = intEnv(process.env.APPLEWORM_LOCAL_LLM_RETRY_BASE_MS, 3000);
+function sleepMs(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
 // localLLMChatRaw returns the full OpenAI-compatible response object, including optional
 // tool_calls, so callers can drive their own tool loop. Returns null on disabled/error/empty.
 export async function localLLMChatRaw({ messages, tools, maxTokens = 512, temperature = 0, profile = "default", model = "", timeoutMs = TIMEOUT_MS } = {}) {
   if (!ENABLED || !messages) return null;
-  try {
-    const body = { model: modelFor(profile, model), messages, max_tokens: maxTokens, temperature };
-    if (tools && tools.length) body.tools = tools;
-    const res = await fetch(`${BASE}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : TIMEOUT_MS),
-    });
-    if (!res.ok) return null;
-    return res.json();
-  } catch { return null; }
+  const body = { model: modelFor(profile, model), messages, max_tokens: maxTokens, temperature };
+  if (tools && tools.length) body.tools = tools;
+  for (let attempt = 0; attempt <= RETRY_MAX; attempt++) {
+    try {
+      const res = await fetch(`${BASE}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : TIMEOUT_MS),
+      });
+      if (res.ok) return res.json();
+      if (RETRY_STATUSES.has(res.status) && attempt < RETRY_MAX) {
+        const wait = RETRY_BASE_MS * (attempt + 1);
+        console.warn(`[local-llm] ${res.status} from ${BASE} (model evicted/busy); retry ${attempt + 1}/${RETRY_MAX} in ${wait}ms`);
+        await sleepMs(wait);
+        continue;
+      }
+      return null; // non-transient status, or retries exhausted
+    } catch { return null; } // network/timeout error — not retried here
+  }
+  return null;
 }
 
 // localLLMHealthy resolves true only if the endpoint answers /models quickly. Callers should gate

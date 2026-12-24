@@ -10,7 +10,7 @@ A rule that has no failing test behind it is a guess. Every standing order in `A
 ## When to load
 
 - Before editing `AGENTS.md`, `CLAUDE.md`, or any `skills/<name>/SKILL.md`.
-- After any rule change, before deploying to the M2.
+- After any rule change, before deploying to the runtime host.
 - When a rule seems to contradict another rule under pressure.
 - When onboarding a new skill or merging a skill delta from `skills.local/`.
 

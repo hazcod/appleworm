@@ -141,7 +141,7 @@ ASan output lands in the WebContent DiagnosticReport `.ips` and in `log show` un
 ### 2.2 TSan / MTE for races
 
 - **TSan** (`--tsan`) is expensive but will flag data races directly. Use it for the final confirmation of a suspected race, not for broad exploration.
-- **MTE** on M5 / M4 Pro catches use-after-free and OOB with tag faults. Treat MTE crashes as a starting point; the bounty artifact still needs non-MTE M2 reproduction (§2a) to prove controlled corruption.
+- **MTE** on M5 / M4 Pro catches use-after-free and OOB with tag faults. Treat MTE crashes as a starting point; the bounty artifact still needs non-MTE target reproduction (§2a) to prove controlled corruption.
 
 ### 2.3 Stock Safari verification
 
@@ -212,7 +212,7 @@ Read `skills/apple-target-flags/SKILL.md` and `skills/apple-verify-gates/SKILL.m
 
 - **`jsc` shell-only crash** — not a WebContent finding. Reproduce in browser.
 - **ASan-only, stock Safari clean** — possible detection artifact or timing that never wins in production. Mutate the trigger or downgrade to `hold`.
-- **MTE tag-fault only on M5** — needs non-MTE M2 reproduction for memory-corruption control proof (§2a).
+- **MTE tag-fault only on M5** — needs non-MTE target reproduction for memory-corruption control proof (§2a).
 - **Same-process self-corruption** — if the harness constructs a fake object and calls the leaf directly, it is not a submission until a distinct Apple victim process receives attacker input across a real boundary.
 - **Contrived scheduler** — single-core pinning, artificial sleeps, or `sched_yield` patterns that do not reflect default runtime are §3b violations.
 - **No shared-state overlap** — two threads running independent code paths is not a race; show they touch the same field/object without synchronization.

@@ -22,9 +22,9 @@ This gate applies when attack and benign inputs both fail before target parse wi
 - LaunchServices `kLSNoExecutableErr` or App Sandbox rc 134/255 before user code
 - `launchctl submit/bootstrap` denied or no launched service
 - QuickLook/QLThumbnailGenerator cannot issue `com.apple.app-sandbox.read` for the input
-- `ssh m2` or the required unsandboxed GUI/M2 lane is unavailable from the current sandbox
+- `ssh to the runtime host` or the required unsandboxed GUI/runtime host lane is unavailable from the current sandbox
 
-Next action must name the external-state delta: an unsandboxed GUI session, M2 runtime, signed App Sandbox app started outside the nested Codex seatbelt, or a new oracle that reaches the parser. Without that delta, pivot to another lead. Do not call the bug dead if prior evidence already shows a denied baseline or distinct-victim side effect; keep it HOLD/retry-later.
+Next action must name the external-state delta: an unsandboxed GUI session, the runtime host, signed App Sandbox app started outside the nested Codex seatbelt, or a new oracle that reaches the parser. Without that delta, pivot to another lead. Do not call the bug dead if prior evidence already shows a denied baseline or distinct-victim side effect; keep it HOLD/retry-later.
 
 Opposite edge: if the Apple component does parse the attacker input, returns content-dependent output, or reaches a deeper component-specific error, continue normal mutation and impact upgrade. This gate is only for pre-target host-infra failures.
 

@@ -11,7 +11,7 @@ Goal: nearby attacker-controlled radio/proximity data reaches Apple-delivered co
 
 Wireless/proximity leads are hardware-gated. Do not run a target trigger until you have recorded ONE of the following admission deltas:
 
-- **Owned peer/session connected** — a real Apple device or Cynthion/GreatFET-emulated peer paired/visible to the M2; record `peer-session-admission=1`, `owned_peer=<name/address>`, `consumer_route=<daemon>`, `artifact=<path>`, `ready=1`.
+- **Owned peer/session connected** — a real Apple device or Cynthion/GreatFET-emulated peer paired/visible to the runtime host; record `peer-session-admission=1`, `owned_peer=<name/address>`, `consumer_route=<daemon>`, `artifact=<path>`, `ready=1`.
 - **Lawful capture baseline** — a pcap/controlled radio exchange you legally captured from your own hardware; checksums preserved.
 - **Local radio loopback** — CoreBluetooth virtual peer, AWDL loopback, or Cynthion replay path that feeds the daemon without an external target.
 - **Build delta** — a fresh parser change in `IO80211Family`, `IO80211DriverKit`, `sharingd`, `wirelessproxd`, `rapportd`, or `bluetoothd` on the current build vs N-1.
@@ -73,7 +73,7 @@ Package only with:
 
 Check `known-walls`. A recoverable daemon crash with no boundary bypass is NEG; a loopback channel where the attacker controls both ends (NAN MINFO) is NEG; a frame dropped before the kernel/daemon parser (NAN NDC reach) needs a real OTA crash, not a local inject. Re-diff the parser on every daemon/framework build — a mitigation Apple removes is REVERSED = high-priority. CORRECTION 2026-12-13: the same MINFO path was a real cache-size vs in-memory-layout OOB write (CVE-2026-43666, fixed mDNSResponder-2881.120.11 / macOS 14.8.7, 15.7.7, 26.5). A loopback verdict kills only the leak claim; before walling, diff the rrtype's allocation size against its in-memory struct across SetRData/GetRDLength/putRData/GetRDLengthMem.
 
-Common hard walls on the M2 host:
+Common hard walls on the runtime host:
 - **No owned peer/session** — record `transient-infra/session-absent`, do not trigger.
 - **Cynthion/hardware contention** — a concurrent worker is using the same radio; record `transient-infra/hardware-contention` and retry with a preflight lock.
 - **JP2 feature gate** in AirDrop — see `airdrop-sharingd` known-walls; pivot to OPACK fields.

@@ -1,11 +1,11 @@
 ---
 name: cynthion-usb
-description: Drive the Cynthion r1.4 on the live M2 to serve mutated USB descriptors and endpoint bytes to macOS USB parsers. Use for USB device-served parser Gate-0 work when the Cynthion preflight passes. Covers autonomous hardware rules, backend setup, same-host reliability, loopback traps, and evidence requirements.
+description: Drive the Cynthion r1.4 on the live runtime host to serve mutated USB descriptors and endpoint bytes to macOS USB parsers. Use for USB device-served parser Gate-0 work when the Cynthion preflight passes. Covers autonomous hardware rules, backend setup, same-host reliability, loopback traps, and evidence requirements.
 ---
 
 # Cynthion USB Harness
 
-`device-served-parser` finds the parser shape. This skill fires the runtime artifact using the Cynthion attached to the live M2. Without a victim-side artifact, a USB lead is HOLD and never a submission.
+`device-served-parser` finds the parser shape. This skill fires the runtime artifact using the Cynthion attached to the live runtime host. Without a victim-side artifact, a USB lead is HOLD and never a submission.
 
 ## Autonomy Rule
 
@@ -18,7 +18,7 @@ Hardware does not imply assisted. Run Cynthion work autonomously when all of the
 
 Mark the lead assisted/HOLD only when assistance is actually required: physical replug or PROGRAM button, cable movement, pairing/trust/unlock, GUI consent, paid entitlement, separate host setup, or a host-risky action that cannot be isolated.
 
-## M2 Tooling State
+## Runtime Host Tooling State
 
 Preflight facts:
 
@@ -61,13 +61,13 @@ If it prints `RECOVERED_BY_*` and exits `0`, re-run `cynthion-preflight.sh` and 
 
 Safety limits:
 
-- Do not reset the whole USB bus or unload kernel drivers on the live M2; that would drop other devices.
+- Do not reset the whole USB bus or unload kernel drivers on the live runtime host; that would drop other devices.
 - Do not run destructive reflash commands while Apollo handoff is unresponsive.
 - If the board is not enumerated as an `IOUSBHostDevice`, no software command can bring it back.
 
 ## Failure Signatures and Recovery
 
-Current blocked state observed on M2, 2026-07-22:
+Current blocked state observed on the runtime host, 2026-07-22:
 
 - **Absent live enumeration**: `ioreg -p IOUSB` shows no `Facedancer`, `Cynthion Project`, or live `1d50:615b` `IOUSBHostDevice`. `pyusb` only finds the unrelated Apple `Debug USB` (`05ac:1881`). Stale `ioreg -l` transport-layer entries for the Cynthion may still exist; they do not mean the board is usable.
 - **Apollo langid error**: `apollo info --force-offline` fails with `ValueError: The device has no langid`. Apollo cannot read the descriptor; the control MCU is wedged.
@@ -81,9 +81,9 @@ Recovery checklist (pick the first that restores preflight exit 0):
 
 1. **Run software auto-recovery once**: `scripts/cynthion-auto-recover.sh`. If it succeeds, continue. If it fails, do not loop it.
 2. **Physical PROGRAM-button reset**: hold the PROGRAM button on the Cynthion while briefly pressing RESET (or unplug/replug), then release PROGRAM. Re-run `scripts/cynthion-preflight.sh`.
-3. **USB power cycle**: unplug the Cynthion from the M2 for 10 s, plug back into a direct USB-C port (no hub/dock). Re-run preflight.
-4. **Host reboot** (last-resort, interrupts live hunter/overseer): rebooting the M2 power-cycles the USB controllers and has recovered the Cynthion when the control plane was wedged. Use only when the above are impractical.
-5. **Separate control host**: connect the Cynthion to a Raspberry Pi or other host, flash the Moondancer/Facedancer gateware there, then return it to the M2.
+3. **USB power cycle**: unplug the Cynthion from the runtime host for 10 s, plug back into a direct USB-C port (no hub/dock). Re-run preflight.
+4. **Host reboot** (last-resort, interrupts live hunter/overseer): rebooting the runtime host power-cycles the USB controllers and has recovered the Cynthion when the control plane was wedged. Use only when the above are impractical.
+5. **Separate control host**: connect the Cynthion to a Raspberry Pi or other host, flash the Moondancer/Facedancer gateware there, then return it to the runtime host.
 6. **Reflash gateware once communication is restored**: with Apollo answering normally, run `apollo info` to confirm, then `cynthion flash --force` or the documented `facedancer`/`moondancer` flash target for r1.4.
 
 Record the exact recovery action and result with `feedback observation` so ranking learns not to credit phantom USB runtime positives.
@@ -110,7 +110,7 @@ Capture the victim side separately while the producer is alive:
 
 ## Same-Host Reliability
 
-The Cynthion control host and the victim are both the M2. This can trigger libusb/Moondancer control timeouts, especially after a failed emulation disconnect. If one run times out, first record it as `transient-infra`, then require a physical replug/PROGRAM-button reset, a separate control host, or standalone gateware before retrying. Do not turn a same-host timeout into a target negative.
+The Cynthion control host and the victim are both the runtime host. This can trigger libusb/Moondancer control timeouts, especially after a failed emulation disconnect. If one run times out, first record it as `transient-infra`, then require a physical replug/PROGRAM-button reset, a separate control host, or standalone gateware before retrying. Do not turn a same-host timeout into a target negative.
 
 ## Loopback Trap
 

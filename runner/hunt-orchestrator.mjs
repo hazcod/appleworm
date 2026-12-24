@@ -22,9 +22,9 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import os from "node:os";
 import { resolveUserBinary } from "./lib/user-bin.mjs";
-import { buildClaudeCommand, CLAUDE_UPSTREAM_UNAVAILABLE_RE, createProviderBreaker, headlessClaudeGuardArgs } from "./lib/provider-spawn.mjs";
+import { buildClaudeCommand, createProviderBreaker, headlessClaudeGuardArgs } from "./lib/provider-spawn.mjs";
 import { renderActionCard, renderPackageReadyCard, renderHeartbeat, classifyForReview, cardVariant, topBlockers, appendNeedsAudit, countJsonlLines } from "./notify.mjs";
-import { codexArgsForRoute, codexCapUntilFromOutput, claudeCapResetUntilFromText, recordCodexCap, resolveCodexBin, resolveCodexRoute } from "./codex-model.mjs";
+import { codexArgsForRoute, codexCapUntilFromOutput, recordCodexCap, resolveCodexBin, resolveCodexRoute } from "./codex-model.mjs";
 import { k3Available, probeK3Health } from "./k3-agent.mjs";
 import { localLLMHealthy, FAST_MODEL as MLX_FAST_MODEL, QUALITY_MODEL as MLX_QUALITY_MODEL } from "./local-llm.mjs";
 import { pruneClaudeDebugLogs } from "./claude-debug.mjs";
@@ -59,6 +59,7 @@ import { ancestorGroupCpuSeconds, descendantProcessGroups, signalProcessGroups }
 import { chooseFallbackBackend, fallbackWorkerCapForState, claudeCredentialEnv, isClaudeApiFailure } from "./provider-fallback-order.mjs";
 import { veniceAvailable, veniceConfig, probeVeniceHealth, veniceProfileForRole } from "./venice-agent.mjs";
 import { appendJsonlLockedSync, writeFileLockedAtomicSync, writeJsonLockedAtomicSync } from "./locked-file.mjs";
+import { appendModelOutcomeEvent } from "./model-outcome.mjs";
 import { formatPromptPayloadLogLine } from "./hunt-prompt-telemetry.mjs";
 import { existingPackageForFinding, quarantinedPackageForFinding, crashSignatureFromText, crashSignatureDuplicatePackage } from "./package-dedup.mjs";
 import { foldSkepticTick } from "./fold-skeptic.mjs";
@@ -205,20 +206,7 @@ const BREADTH_MAX_TURNS = positiveInt(process.env.APPLEWORM_BREADTH_MAX_TURNS, 9
 // package, escalate) and any UNKNOWN stage get ESCALATE_MODEL (conservative — never under-power a stage we
 // can't classify). Escalation-queue stages: artifact/control/flag/pc/rce; yield-queue rows add kinds like
 // reproduce/triage/convert/package/escalate.
-const EARLY_ESCALATION_STAGES = new Set([
-  "artifact", "reproduce", "triage",
-  // Mechanical maintenance/triage stages (added 2026-12-14): bookkeeping/repair/coverage work with no
-  // conversion depth. These ran on ESCALATE_MODEL (Opus) only because the yield lane passes `lead`, which
-  // defaulted every unclassified stage to Opus; live hunt.log showed finding-audit backlog running on
-  // Opus. They run on the cheap TRIAGE_MODEL now. candidate-audit (finding-audit ledger reconciliation)
-  // is included: it is dominated by deterministic path / submitted-ledger checks Sonnet handles. This set
-  // deliberately EXCLUDES verdict-bearing stages (miss-retrospective-classification suppression,
-  // verify-on-latest finding re-verdict, static-audit reachability) and all conversion/RE stages, which
-  // stay on ESCALATE_MODEL per the "frontier for all verdicts" rule. A NEW/unknown stage still defaults
-  // to Opus (conservative) — add one here only once confirmed mechanical.
-  "candidate-audit", "tool-contract-repair", "coverage-flat", "frame-stale",
-  "parser-neg-migration", "new-surface-admission",
-]);
+const EARLY_ESCALATION_STAGES = new Set(["artifact", "reproduce", "triage"]);
 function escalationModelFor(lead) {
   const stage = String((lead && lead.stage) || "").toLowerCase();
   return EARLY_ESCALATION_STAGES.has(stage) ? TRIAGE_MODEL : ESCALATE_MODEL;
@@ -699,7 +687,7 @@ const MLX_HUNT_ENABLED = (process.env.APPLEWORM_MLX_HUNT_ENABLED || "0") === "1"
 // Use full access for hunt workers by default. The Codex workspace-write sandbox is
 // not the Apple boundary under test and can break stock target tools before victim launch
 // (for example qlmanage sandbox profile path-filter failures). APPLEWORM prompts, leases,
-// verify-gate, Tart isolation, and Gate-0 rules constrain the dedicated M2 runtime.
+// verify-gate, Tart isolation, and Gate-0 rules constrain the dedicated runtime host.
 const CODEX_SANDBOX = process.env.APPLEWORM_CODEX_SANDBOX || "danger-full-access";
 const CODEX_TARGET_FLAG_SANDBOX = process.env.APPLEWORM_CODEX_TARGET_FLAG_SANDBOX || "danger-full-access";
 const CODEX_MAX_WORKERS = positiveInt(process.env.APPLEWORM_CODEX_MAX_WORKERS, 1); // conserve fallback quota while Claude capped
@@ -776,7 +764,6 @@ let claudeCapped = false;   // while true, cycles stay on codex until a Claude p
 let lastMaxedMs = 0;        // last observed Claude usage-cap time
 let lastClaudeProbeMs = 0;  // last lightweight probe while Claude was capped
 let claudeCapStartedMs = 0; // first observation in the current sustained Claude cap window
-let claudeCapUntilMs = 0;   // reset time parsed from the Claude cap notice (0 = unknown); suppresses pointless reprobes until the stated reset
 let lastClaudeProviderRejectMs = 0; // prompt/context rejection, separate from usage-cap state
 let claudeProviderRejectUntilMs = 0;
 if (claudeCapPersistedUntilMs > Date.now()) {
@@ -2347,17 +2334,6 @@ function noProgressCooldownSec() {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2 * 60 * 60;
 }
 
-// Conversion-stage leads (reached primitive / proven boundary) are the finishing lane's depth
-// targets; driving a primitive to a Gate-0 artifact is inherently multi-cycle. A flat 2h
-// no-progress cooldown benched the top-EV critical like a dead breadth lead, starving the
-// "land criticals ASAP" goal. Conversion-stage leads get a much shorter cooldown so they
-// re-attempt fast, while the per-lead backoff below still applies (so a genuinely stuck
-// primitive cannot monopolise escalate-next or burn unbounded tokens).
-function conversionNoProgressCooldownSec() {
-  const n = Number(process.env.APPLEWORM_CONVERSION_NO_PROGRESS_COOLDOWN_SEC);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10 * 60;
-}
-
 function noProgressCooldownNow() {
   return Math.floor(Date.now() / 1000);
 }
@@ -2735,16 +2711,6 @@ function nextYieldQueueItem(worker, opts = {}) {
       const leadKey = item.lead_key || item.cue_id || item.package_dir || `yield-${kind}`;
       const leaseLeadKey = yieldQueueLeaseLeadKey(item, leadKey);
       const leaseLogSuffix = leaseLeadKey && leaseLeadKey !== normalizedCycleLeadKey(leadKey) ? ` lease_key=${leaseLeadKey}` : "";
-      // Deterministic cheap-filter gate: the Go producer evaluated the mechanical precondition
-      // its CheapFilter prose describes and proved this row has no work (cheap_filter_satisfied
-      // === false). Skipping here saves a full model cycle + its latency. Default-OPEN: only an
-      // explicit false skips; undefined/true proceed, so an unwired or judgment row is unaffected.
-      // Typed field, never substring-matched prose. Auto-reopens: the producer re-emits the row
-      // without the flag on the next (<=10s cache TTL) production once the precondition holds again.
-      if (item.cheap_filter_satisfied === false) {
-        console.log(`[yield-cache] skip cheap-filter-cleared lead=${leadKey}${leaseLogSuffix}; ${item.deterministic_skip_reason || "producer deterministic precondition no longer holds"} kind=${kind}`);
-        continue;
-      }
       const feedbackBlocker = yieldQueueRecentFeedbackBlocksLease(item, leaseLeadKey);
       if (feedbackBlocker) {
         console.log(`[yield-cache] skip feedback-blocked lead=${leadKey}${leaseLogSuffix}; failure_class=${feedbackBlocker.failure_class || ""} failure_subtype=${feedbackBlocker.failure_subtype || ""} next_action=${feedbackBlocker.next_action || ""} feedback_unix=${feedbackBlocker.unix || 0} kind=${kind}`);
@@ -3553,7 +3519,6 @@ const PACE_SEC = nonNegativeInt(process.env.APPLEWORM_PACE_SEC, 0); // sleep bet
 const BREADTH_EVERY = nonNegativeInt(process.env.APPLEWORM_BREADTH_EVERY, 3);
 const CYCLE_TIMEOUT_MS = positiveInt(process.env.APPLEWORM_CYCLE_TIMEOUT_MS, 14400000); // SIGKILL a hung cycle so the loop NEVER freezes
 const CYCLE_STALL_MS = positiveInt(process.env.APPLEWORM_CYCLE_STALL_MS, 5400000); // no stdout/stderr progress before soft kill
-const CYCLE_HUNG_STALL_MS = positiveInt(process.env.APPLEWORM_CYCLE_HUNG_STALL_MS, 1200000); // output-idle AND flat-CPU for this long = hung child (dead claude/codex CLI); reap fast instead of burning the full CYCLE_STALL_MS
 // Hunter leases are granted for 1800s while a cycle may run up to CYCLE_TIMEOUT_MS (4h). Renew the cycle's
 // leases every LEASE_RENEW_MS (renew-worker re-arms each live lease for its default window and never
 // shortens a longer grant) so a long cycle never silently loses exclusivity on its lead mid-run.
@@ -3811,7 +3776,7 @@ function progressStateSignature(ledger, row = {}) {
   if (ledger === "feedback") {
     return ["feedback", part(row.outcome), part(row.failure_class), part(row.failure_subtype), part(row.next_action), row.pre_target_blocked ? "1" : "0"].join("|");
   }
-  // Typed columns only. row.strategy is the free-text approach string (358 distinct values on the M2),
+  // Typed columns only. row.strategy is the free-text approach string (358 distinct values on the runtime host),
   // so including it made a reworded retry of the same lead look like new progress and 81% of cycles
   // counted as progress — the no-progress cooldown never armed and the stall was invisible to the
   // overseer. A real state change still shows in outcome/class/method/failure_subtype/novel/converted.
@@ -3879,9 +3844,7 @@ function recordModelCycleProgress(row = {}) {
   const leadKey = normalizedCycleLeadKey(row.lead_key);
   if (!leadKey) return null;
   const nowUnix = noProgressCooldownNow();
-  const cycleStage = String(row.stage || "").trim().toLowerCase();
-  const conversionStage = cycleStage === "primitive" || cycleStage === "boundary";
-  const cooldownSec = conversionStage ? conversionNoProgressCooldownSec() : noProgressCooldownSec();
+  const cooldownSec = noProgressCooldownSec();
   const hadProgress = Boolean(row.had_progress);
   // A lead that keeps restating the same state backs off 2h -> 4h -> 8h instead of re-leasing
   // every 2h forever; one state change resets the streak.
@@ -3980,38 +3943,15 @@ function modelOutcomeForAttempt(progress, providerNoWork, killed, killedReason) 
   };
 }
 
-function appendModelOutcomeEvent(payload) {
-  if (process.env.APPLEWORM_MODEL_OUTCOME_LEDGER === "0") return false;
-  const row = { schema: "appleworm.model_outcome/v1", ...payload };
-  try {
-    execText(MEM, [
-      "hunt-log", "append",
-      "--log", path.join(ROOT, "data", "hunt_events.jsonl"),
-      "--type", "model_outcome/recorded",
-      "--payload", JSON.stringify(row),
-      "--project", "model_bench_runs",
-    ], MEM_CMD_TIMEOUT_MS);
-  } catch (e) {
-    console.log(`[model-outcome] hunt-log append failed: ${String(e?.message || e).slice(0, 180)}`);
-  }
-  try {
-    appendJsonlLockedSync(path.join(ROOT, "data", "learning", "model_bench_runs.jsonl"), {
-      ...row,
-      unix: row.started_unix || Math.floor(Date.now() / 1000),
-    }, { maxRows: positiveInt(process.env.APPLEWORM_MODEL_BENCH_JSONL_MAX_ROWS, 6000) });
-  } catch {}
-  return true;
-}
+// appendModelOutcomeEvent moved to ./model-outcome.mjs — single source for the model_bench event
+// schema + sinks, shared with hunt-mlx.mjs so MLX/GLM cycles emit the identical shape for the eval.
 
 function providerFailureClassForAttempt({ backend, providerNoWork, killed, killedReason, onCodex, onVenice, onK3, onMLX, tail, attemptOut, exitCode, spawnFailureClass = "", spawnErrorCode = "" }) {
   if (killed) return killedReason || "killed";
   if (spawnFailureClass) return spawnFailureClass;
   if (spawnErrorCode && exitCode == null) return "spawn-error";
   if (!providerNoWork && exitCode === 0) return "none";
-  if (!providerNoWork && exitCode !== 0 && exitCode != null) {
-    if (backend === "claude" && CLAUDE_UPSTREAM_UNAVAILABLE_RE.test(String(tail || ""))) return "upstream-unavailable";
-    return "child-exit";
-  }
+  if (!providerNoWork && exitCode !== 0 && exitCode != null) return "child-exit";
   if (onVenice || onK3) return "provider-unavailable";
   if (onMLX) return "local-backend";
   if (onCodex && CODEX_AUTH_DEAD_RE.test(tail)) return "auth-dead";
@@ -4564,7 +4504,6 @@ function writePackageStatusForAudit(dir, audit, ev) {
 			"-reason", "package-audit",
 			"-owner", "autonomous",
 			...(lead ? ["-lead", lead] : []),
-			"-lead-fallback", packageSlugForFinding(ev),
 		], { cwd: ROOT, encoding: "utf8", timeout: MEM_CMD_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
 	} catch (e) {
 		console.log(`[package] status update failed for ${path.relative(ROOT, dir)}: ${String(e?.message || e).slice(0, 180)}`);
@@ -5096,50 +5035,9 @@ function retacklePlanFromText(redteam, report) {
   return parts.join("; ");
 }
 
-// Surface = package/submission basename minus the leading "<digits>-" package id, so a finding
-// matches across sibling packages that share one surface under different ids (the submitted copy
-// and a stale hold copy do NOT share a numeric id -- 1794399629 vs 1793853253 mediaremoted).
-function packageSurfaceFromName(name) {
-  return String(name || "").trim().replace(/^\d+-/, "");
-}
-function packageSurface(rec, dir) {
-  return packageSurfaceFromName(rec?.package || path.basename(dir || ""));
-}
-// Set of surfaces already recorded as SUBMITTED in any submitted-surfaces ledger. A surface here
-// was sent to Apple under SOME package id, so re-tackling it -- or a stale sibling package that
-// shares its surface under a different id -- is "noise that re-opens finished work" (see the
-// conversion-suppression note below). Structured signal only: the ledger entries[].token
-// submission path, surface-normalized; never a substring scan. Fails OPEN (empty set => no
-// suppression) if a ledger is unreadable, so a missing/locked ledger can never silently muzzle a
-// live retackle (core rulebook: detection/visibility default-open).
-function loadSubmittedSurfaceSet() {
-  const set = new Set();
-  try {
-    const dataDir = path.join(ROOT, "data");
-    const files = fs.readdirSync(dataDir).filter((n) => /^submitted_surfaces(_portal_.*)?\.json$/.test(n));
-    for (const name of files) {
-      try {
-        const d = JSON.parse(fs.readFileSync(path.join(dataDir, name), "utf8"));
-        for (const e of (Array.isArray(d?.entries) ? d.entries : [])) {
-          const tok = String(e?.token || "").trim();
-          if (!tok) continue;
-          const surface = packageSurfaceFromName(tok.split("/").pop() || "");
-          if (surface) set.add(surface);
-        }
-      } catch { /* skip an unreadable ledger; fail open */ }
-    }
-  } catch { /* data dir unreadable (e.g. test VM has no ROOT): fail open */ }
-  return set;
-}
-
-function packageNeedsRetackle(rec, dir, submittedSurfaces) {
+function packageNeedsRetackle(rec, dir) {
   if (!rec || !RETACKLE_ELIGIBLE_STATUSES.has(rec.status)) return null;
   if (rec.status === "hold" && RETACKLE_SUPPRESSED_HOLD_BLOCKERS.has(String(rec.blocker_class || "").trim().toLowerCase())) return null;
-  // Already submitted (under any package id for this surface) => the impact decision is made;
-  // resubmit happens only on a deliberate tier change, never an automatic retackle nag. Any
-  // further impact-climb is driven by the escalation ledger / finishing lane, not this card.
-  const submitted = (submittedSurfaces && typeof submittedSurfaces.has === "function") ? submittedSurfaces : loadSubmittedSurfaceSet();
-  if (submitted.has(packageSurface(rec, dir))) return null;
   const sig = packageRetackleSignals(dir);
   const hasBug = sig.hasMemoryCorruption || sig.hasLogicBug;
   if (!hasBug) return null;         // no proven bug class to mutate
@@ -5200,11 +5098,10 @@ function scanRetackleWorthyPackages(force = false) {
   }
   console.log(`[retackle] scanning ${dirs.length} package dir(s)`);
   const state = loadRetackleState();
-  const submittedSurfaces = loadSubmittedSurfaceSet();
   let changed = false;
   for (const dir of dirs) {
     const rec = packageReadinessRecord(dir);
-    const rt = packageNeedsRetackle(rec, dir, submittedSurfaces);
+    const rt = packageNeedsRetackle(rec, dir);
     if (!rt) {
       console.log(`[retackle] skip ${path.basename(dir)}: packageNeedsRetackle returned null (status=${rec?.status || "no-rec"})`);
       continue;
@@ -5733,7 +5630,7 @@ const copied = copyFindingEvidence(packagePayloadDir(dir), evidence);
       materializeXcodePoc(packagePayloadDir(dir), ev);
     }
     const pocNarrative = packagePoCNarrative(payloadHasPoCSource(packagePayloadDir(dir)));
-    const reportMd = `# [Rewrite as a boundary-first impact title: name the boundary crossed and the proven impact in ONE short scannable line — no second clause, no em-dash staple (the package-lint report-title-too-long gate rejects an over-long H1); see apple-submission-report "Clean report exemplar"]
+    const reportMd = `# Security Report Review Copy
 
 Platform: macOS arm64; exact version and build are recorded in the attached runtime evidence.
 Component: ${ev.surface}
@@ -6536,7 +6433,7 @@ function maybeDigest(r, activeCount = 0, launchedCount = 0, oldestActiveMs = 0, 
  const heartbeatActionable = r.diskFreeGB < DISK_CRIT_GB ||
  killedCycles > 0 ||
  slackFailuresSinceDigest > 0;
-  if (heartbeatActionable && (process.env.APPLEWORM_OPS_SLACK||"")==="1") slack(renderHeartbeat({
+  if (heartbeatActionable) slack(renderHeartbeat({
     cyclesWindow: cyclesSinceDigest,
     windowLabel: `${mins}m`,
     cyclesTotal: launchedCount,
@@ -6608,7 +6505,7 @@ function buildEscalationPrompt(lead) {
     : "";
   return `You are APPLEWORM resuming a CONFIRMED lead. First read ./AGENTS.md (CLAUDE.md auto-loads as project memory — confirm the 'Apple Security Research — Rules of Engagement' rulebook is in your context; if it is NOT, read ./CLAUDE.md before doing anything), then read skills/feedback-loop-optimizer/SKILL.md, skills/appleworm-pass-provenance/SKILL.md, skills/apple-target-flags/SKILL.md, skills/push-harder/SKILL.md, and the domain skill for this surface, and FOLLOW them. Use '${MEM} feedback action|observation' for each conversion attempt; include -provenance for source/build/artifact identity and reuse the printed action id on the observation.
 
-RUNTIME HOST FACT: this cycle runs in the live runtime checkout ${ROOT} on host ${os.hostname()}, so you ARE already on the live M2 runtime host. Do NOT refuse because the hostname is not literally "m2", and do NOT SSH to m2/127.0.0.1 for local PoCs; run them directly in this checkout via '${MEM} verify-gate -- <cmd>' (or '${MEM} verify-vm ...' for panic-class work). Only SSH to m2 is needed from a different host.
+RUNTIME HOST FACT: this cycle runs in the live runtime checkout ${ROOT} on host ${os.hostname()}, so you ARE already on the live runtime host. Do NOT refuse because the hostname is not literally the runtime host name, and do NOT SSH to the runtime host/127.0.0.1 for local PoCs; run them directly in this checkout via '${MEM} verify-gate -- <cmd>' (or '${MEM} verify-vm ...' for panic-class work). Only SSH to the runtime host is needed from a different host.
 
 ${STATEFUL_INSTRUMENTATION_CONTRACT}
 ${APP_SANDBOX_RUNTIME_CONTRACT}
@@ -6939,20 +6836,14 @@ function claudeStatus() {
   return "ok";
 }
 
-function markClaudeCapped(now = Date.now(), capText = "") {
+function markClaudeCapped(now = Date.now()) {
   const firstCap = !claudeCapped;
   claudeCapped = true;
   if (!claudeCapStartedMs) claudeCapStartedMs = now;
   lastMaxedMs = now;
   lastClaudeProbeMs = now;
-  // The cap notice names the reset ("resets Dec 24 at 4am"); persist the real reset (clamped to the 7-day
-  // ceiling) instead of a flat 7-day TTL, so a restart after the window reset does not sit idle re-capped
-  // (the regression documented at the startup-cap call site, 2026-10-17). claudeCapUntilMs then lets the
-  // reprobe skip a known-capped window instead of burning a probe every interval for days.
-  const reset = claudeCapResetUntilFromText(capText, now);
-  const capped = reset ? Math.min(reset, now + CLAUDE_CAP_DEFAULT_TTL_MS) : now + CLAUDE_CAP_DEFAULT_TTL_MS;
-  if (reset) claudeCapUntilMs = Math.max(claudeCapUntilMs, Math.min(reset, now + CLAUDE_CAP_DEFAULT_TTL_MS));
-  persistClaudeCap(capped);
+  // Persist so a deploy/crash restart does not lease a lead to a known-capped Claude backend.
+  persistClaudeCap(now + CLAUDE_CAP_DEFAULT_TTL_MS);
   return firstCap;
 }
 
@@ -6960,7 +6851,6 @@ function clearClaudeCap() {
   claudeCapped = false;
   lastMaxedMs = 0;
   claudeCapStartedMs = 0;
-  claudeCapUntilMs = 0;
   clearPersistedClaudeCap();
 }
 
@@ -6979,11 +6869,6 @@ function codexEscalationHoldReason() {
 function maybeProbeClaudeReturn(env, model, intervalMs = CLAUDE_REPROBE_MS) {
   if (!claudeCapped) return;
   const now = Date.now();
-  // The cap notice named the reset: until it arrives, don't burn a probe every interval on a provably-capped
-  // backend. Probe only as a ~2h liveness safety-net (which bounds the cost of a mis-parse) and let the
-  // interval clock below resume probing around the reset. Never suppresses reclamation beyond 2h, and codex
-  // keeps serving cycles throughout. When the reset is unknown (claudeCapUntilMs === 0) this is a no-op.
-  if (claudeCapUntilMs && now < claudeCapUntilMs && now - lastClaudeProbeMs < 2 * 60 * 60 * 1000) return;
   if (now - lastClaudeProbeMs < intervalMs) return;
   lastClaudeProbeMs = now;
   pruneClaudeDebugBeforeModel("return-probe");
@@ -7001,7 +6886,7 @@ function maybeProbeClaudeReturn(env, model, intervalMs = CLAUDE_REPROBE_MS) {
     return;
   }
   if (isClaudeUsageCapOutput(probeOut)) {
-    markClaudeCapped(now, probeOut);
+    markClaudeCapped(now);
     return;
   }
   console.log(`[claude] availability probe did not succeed; staying on fallback: ${tail(probeOut || r.error?.message || "unknown", 240)}`);
@@ -7124,26 +7009,6 @@ function forceClaudeProbe(env, model) { lastClaudeProbeMs = 0; maybeProbeClaudeR
 // Claude immediately (cap may have lifted); if still down it pauses + alerts ONCE (transition-gated),
 // and posts a recovery notice when a backend returns. Both are BLOCKER-class, worthwhile Slacks.
 let lastProviderStateLogMs = 0;
-// Codex recovery reprobe. The only other probeCodexHealth() call sits in the claude-unavailable fallback branch,
-// so while Claude served every cycle a latched codexAuthDead/codexCapped was never re-evaluated: a re-login (or an
-// expired cap) left the in-memory latch stuck until restart (observed 2026-12-21: auth.json re-logged 22:28,
-// catalog fetch ok 22:32, persisted cap expired 14:44, yet provider-state kept codex:auth-dead). Bounded to one
-// probe per CLAUDE_REPROBE_MS; probeCodexHealth only clears on a genuine APPLEWORM_CODEX_OK reply (usage-cap
-// replies re-extend the cap), so a genuine cap is never force-cleared.
-let lastCodexRecoveryProbeMs = 0;
-function codexAuthFileMtimeMs() {
-  try { return fs.statSync(path.join(process.env.HOME || "", ".codex", "auth.json")).mtimeMs; } catch { return 0; }
-}
-function maybeProbeCodexRecovery(env) {
-  const latched = codexAuthDead || (codexCapped && !codexCapFresh());
-  if (!latched) return;
-  const now = Date.now();
-  if (now - lastCodexRecoveryProbeMs < CLAUDE_REPROBE_MS) return;
-  lastCodexRecoveryProbeMs = now;
-  // auth.json rewritten after the death was recorded = typed re-login signal; lift probeCodexHealth's short-circuit.
-  if (codexAuthDead && codexAuthFileMtimeMs() > lastCodexAuthDeadMs) lastCodexAuthDeadMs = 0;
-  try { probeCodexHealth(env, "guard-recovery"); } catch (e) { console.error(`[provider] codex guard-recovery probe error: ${String(e).slice(0, 160)}`); }
-}
 async function providerGuard(env, model) {
   // Ground truth for the breaker, once a minute. Two fix attempts on 2026-07-31 were reasoned from
   // inference because the individual flags were never logged — allProvidersDown() stayed false and
@@ -7188,7 +7053,6 @@ async function providerGuard(env, model) {
   // (2026-10-17: capped flag held from 20:08 to 21:40+ while the subscription answered, cycles billed to the
   // API). maybeProbeClaudeReturn honors the 30m interval, so the dual-outage latch is unchanged.
   if (claudeCapped) maybeProbeClaudeReturn(env, model);
-  maybeProbeCodexRecovery(env);
   if (!allProvidersDown(mlxHuntUsable)) {
     if (providerTripped) {
       providerTripped = false;
@@ -7450,7 +7314,6 @@ const decision = stallDecision({
   cycleStartedMs,
   lastProgressMs,
   stallMs: cycleStallMs,
-  hungStallMs: Math.min(CYCLE_HUNG_STALL_MS, cycleStallMs),
   minRuntimeMs: MIN_STALL_RUNTIME_MS,
   currentCpuSeconds,
   lastCpuSeconds,
@@ -7470,12 +7333,9 @@ killDetail = {
   idleMs: decision.idleMs,
   deferrals: stallDeferrals,
   early: decision.early,
-  hung: decision.hung,
   cpuSeconds: decision.nextCpuSeconds,
 };
-out += decision.hung
-  ? `\n[cycle ${i} stalled: no child output for ${decision.idleMs}ms; reason=hung-nocpu cpu=${Math.round(Number(decision.nextCpuSeconds || 0) * 10) / 10}s runtime=${decision.runtimeMs}ms idle=${decision.idleMs}ms — killing process group]`
-  : `\n[cycle ${i} stalled: no child output for ${cycleStallMs}ms; runtime=${decision.runtimeMs}ms idle=${decision.idleMs}ms — killing process group]`;
+out += `\n[cycle ${i} stalled: no child output for ${cycleStallMs}ms; runtime=${decision.runtimeMs}ms idle=${decision.idleMs}ms — killing process group]`;
 killTree();
 }, Math.min(60000, Math.max(5000, Math.floor(cycleStallMs / 6)))) : null;
     // detached:true makes each child a process-group leader so a timeout SIGKILL takes the WHOLE
@@ -7637,7 +7497,7 @@ const spawnMLX = () => {
       // Test only the tail: the CLI prints the cap notice at the very end, so cap-like phrases appearing mid-transcript in the agent's OWN report (e.g. "weekly limit"/"resets at") don't false-trigger the codex fallback.
       if (!onClaudeApi && !onCodex && !onVenice && !onK3 && !onMLX && isClaudeUsageCapOutput(currentAttemptTail)) {
         providerNoWork = true;
-        const firstCap = markClaudeCapped(Date.now(), currentAttemptTail);
+        const firstCap = markClaudeCapped(Date.now());
         out += `\n[cycle ${i}: Claude subscription usage cap → fallback; subscription probe every ${Math.round(CLAUDE_REPROBE_MS / 60000)}m]`;
         if (firstCap) console.log(`[provider] Claude subscription usage cap → ${claudeApiUsable() ? "Claude API billing" : "other providers"} fallback`);
       }
@@ -7790,7 +7650,6 @@ const spawnMLX = () => {
         const row = recordModelCycleProgress({
           lead_key: lead.lead_key,
           queue_kind: lead.yield_queue ? lead.surface : "escalation",
-          stage: lead.stage || "",
           mode: promptMode,
           backend: backendLabel,
           model: cycleModelName,
@@ -7805,7 +7664,7 @@ const spawnMLX = () => {
           ...progress,
           lease_key: lead.lease_key || "",
         });
-        appendModelOutcomeEvent({
+        appendModelOutcomeEvent({ mem: MEM, root: ROOT, memTimeoutMs: MEM_CMD_TIMEOUT_MS, payload: {
           run_id: RUN_ID,
           case_id: lead.lead_key,
           cycle: i,
@@ -7836,7 +7695,7 @@ const spawnMLX = () => {
           provider_no_work: providerNoWork,
           killed,
           note: "Live hunter-cycle telemetry for overseer model routing; observational only, not Gate-0 proof.",
-        });
+        } });
         if (row && row.cooldown_until_unix) {
           out += `\n[token-guard] no-progress lead=${row.lead_key} mode=${row.mode} tokens=${row.est_tokens} cooldown_until=${row.cooldown_until_unix}`;
         }

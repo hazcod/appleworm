@@ -423,7 +423,7 @@ assert.deepEqual(
 assert.deepEqual(
 	localQueueDisplay.top_hunt_queue.map((row) => row.target),
 	["zero-click-scout:awdl"],
-	"JSON metrics must expose concrete hunt steering rows without M2-only unlocks or admin rows",
+	"JSON metrics must expose concrete hunt steering rows without runtime-host-only unlocks or admin rows",
 );
 
 const heldRoot = fs.mkdtempSync(path.join(os.tmpdir(), "appleworm-local-hold-display-"));

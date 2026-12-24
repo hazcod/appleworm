@@ -914,15 +914,10 @@ func markAppleCVELeadWithCacheAdmissionContextAndBlocker(ctx context.Context, st
 	// producer/support-only one.
 	cleanPersisted := len(images) == 0 && len(persistedImages) > 0 && len(persistedImages) == len(row.TargetImages) &&
 		!appleCVETargetImagesContainProducerOrSupport(row.TargetImages)
-	// A terminal disposition (covered|dead) on a product that needs product-specific
-	// target evidence must not infer images from prose: the scraped macOS install
-	// names then trip the product provenance gate for a reason unrelated to the
-	// status. Only typed images (TARGET_IMAGES / -target-images) or persisted ones count.
-	proseScrapeAllowed := !((status == "covered" || status == "dead") && intelligence.AppleCVERequiresProductSpecificTargetEvidence(row.Product))
-	if len(images) == 0 && !cleanPersisted && proseScrapeAllowed {
+	if len(images) == 0 && !cleanPersisted {
 		images = preferredAppleCVEConcreteTargetsForComponent(evidenceTokens, row.Component)
 	}
-	if len(images) == 0 && !cleanPersisted && proseScrapeAllowed {
+	if len(images) == 0 && !cleanPersisted {
 		images = preferredAppleCVEDiffImagesForComponent(evidenceTokens, row.Component)
 	}
 	var deterministicImages []string
@@ -2246,11 +2241,14 @@ func (e *appleCVERepairRowBlocker) Error() string {
 }
 
 func repairAllAppleCVENeedsDiffCaches(ctx context.Context, store *intelligence.AppleCVEStore) (appleCVERepairAllCachesResult, error) {
-	rows, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "needs-diff", Limit: 10000, NewestFirst: true})
+	// Unbounded (Limit 0): the sweep must see every needs-diff/deferred row, not
+	// the newest 10000. A capped sweep silently stops repairing the oldest rows
+	// once the matrix grows past the constant (same class as the lead lookup).
+	rows, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "needs-diff", Limit: 0, NewestFirst: true})
 	if err != nil {
 		return appleCVERepairAllCachesResult{}, err
 	}
-	deferred, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "deferred", Limit: 10000, NewestFirst: true})
+	deferred, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "deferred", Limit: 0, NewestFirst: true})
 	if err != nil {
 		return appleCVERepairAllCachesResult{}, err
 	}
@@ -2649,12 +2647,21 @@ func appleCVERequeuedCacheReadyEvidence(row intelligence.AppleCVEMatrixRow) stri
 }
 
 func appleCVEFindLeadRow(ctx context.Context, store *intelligence.AppleCVEStore, leadKey string) (intelligence.AppleCVEMatrixRow, error) {
-	rows, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "all", Limit: 0, NewestFirst: true}) // 0 = unbounded; a fixed cap hid the oldest rows once the matrix outgrew it
+	leadKey = strings.TrimSpace(leadKey)
+	if leadKey == "" {
+		return intelligence.AppleCVEMatrixRow{}, fmt.Errorf("no apple CVE matrix row matched lead %q", leadKey)
+	}
+	// Exact lead-key lookup, NOT a capped ordered scan. The matrix grows past any
+	// fixed Limit (11025 rows vs Limit 10000 on 2026-12-24), so the oldest rows
+	// became unreachable and `apple-cves mark -lead` reported "no apple CVE matrix
+	// row matched lead" for rows that exist in cve.db. The WHERE clause is the
+	// structural fix: no constant to raise, no ordering dependence.
+	rows, err := store.Matrix(ctx, intelligence.AppleCVEQuery{Product: "all", Status: "all", LeadKey: leadKey, Limit: 0})
 	if err != nil {
 		return intelligence.AppleCVEMatrixRow{}, err
 	}
 	for _, row := range rows {
-		if strings.EqualFold(strings.TrimSpace(row.LeadKey), strings.TrimSpace(leadKey)) {
+		if strings.EqualFold(strings.TrimSpace(row.LeadKey), leadKey) {
 			return row, nil
 		}
 	}

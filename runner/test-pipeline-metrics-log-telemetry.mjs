@@ -162,7 +162,7 @@ const ignored = [
   "puts(\"NO_CRASH_OR_PANIC: no Gate-0 race artifact run\");",
   "[poc][GATED diagnosticShow] proxy error: Error Domain=NSCocoaErrorDomain Code=4099 \"The connection to service named com.apple.BluetoothServices was invalidated\"",
   "Sharing[0x100] <+20>: bl     0x123456               ; objc_msgSend$errorWithDomain:code:userInfo:",
-  "Hardware note (capture host): FEAT_MTE=0, SIP DISABLED. APPLEWORM runs on the M2.",
+  "Hardware note (capture host): FEAT_MTE=0, SIP DISABLED. APPLEWORM runs on the runtime host.",
   "FRESH re-verify 25F84 sandboxed: persistentDeviceID=abc byte-matches on-disk StreamID",
   "<!-- No Target Flag section emitted: the flag was not captured for this finding. -->",
   "/bin/zsh -lc \"bin/appleworm-mem feedback observation -id submissions_123 -lead submissions/x -outcome parsed\"",

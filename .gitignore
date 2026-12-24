@@ -231,3 +231,7 @@ submissions/*/PACKAGE_STATUS.json
 # edit's cp-to-rollback-point before rewriting a script). Scratch, referenced by zero source;
 # keeps the recurring "runtime source dirty" doctor WARN / deploy dirty gate from tripping (2026-12-17).
 *.bak.[0-9]*
+
+# github code-backup: exclude hunt config + intel data (operator decision 2026-12-24; purged from public github)
+/config/
+/data/intel/

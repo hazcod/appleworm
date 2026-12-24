@@ -64,7 +64,7 @@ Look for mismatches between steps: a descriptor prepared in step 3 but never com
 - **Malformed IDs.** Pass IOSurface IDs of wrong type, negative IDs, very large IDs, or IDs the caller does not own. Watch for signed-index table lookups or missing bounds checks.
 - **Struct semantic confusion.** Mutate cross-field invariants (count vs size, offset vs length, version magic vs feature flags) while keeping each field in its nominal range.
 
-All of these require **runtime** testing with panic capture. Use `tart-vm-isolation` or a sacrificial SIP-off M2; never run panic-class triggers on the SIP-on primary host.
+All of these require **runtime** testing with panic capture. Use `tart-vm-isolation` or a sacrificial SIP-off runtime host; never run panic-class triggers on the SIP-on primary host.
 
 ### Step 4 — decode the panic
 

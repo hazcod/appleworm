@@ -36,6 +36,7 @@ type chainCandidatesReport struct {
 	// typed) and proven (only hops passing every red-team check).
 	TierHistogram map[string]map[string]int `json:"tier_histogram"`
 	ComposableNow int                       `json:"composable_now"`
+	ComposablePendingRung int               `json:"composable_pending_rung"`
 	DemandRows    int                       `json:"demand_boosted_rows"`
 	StrictFed     int                       `json:"strict_chains_fed_to_bridge_lane"`
 	DryRun        bool                      `json:"dry_run"`
@@ -50,6 +51,9 @@ func buildChainCandidatesReport(r learning.ChainRefresh, dry bool) chainCandidat
 		rep.TierHistogram["proven"][tierKey(c.ProvenTier)]++
 		if c.ComposableNow {
 			rep.StrictFed++
+		}
+		if c.ComposablePendingRung {
+			rep.ComposablePendingRung++
 		}
 	}
 	return rep
@@ -82,7 +86,7 @@ func cmdChainCandidates(args []string) {
 		return
 	}
 	p := rep.Probabilities
-	fmt.Printf("chain candidates: %d (composable-now %d) from %d nodes (%d typed, %d submitted/proven); dry-run=%v\n", len(rep.Candidates), rep.ComposableNow, rep.Pool, rep.Typed, rep.Submitted, rep.DryRun)
+	fmt.Printf("chain candidates: %d (composable-now %d, pending-rung %d) from %d nodes (%d typed, %d submitted/proven); dry-run=%v\n", len(rep.Candidates), rep.ComposableNow, rep.ComposablePendingRung, rep.Pool, rep.Typed, rep.Submitted, rep.DryRun)
 	fmt.Printf("  history (rows=%d): boundary->primitive=%.3f primitive->artifact=%.3f; excluded=%v\n", p.Rows, p.BoundaryToPrimitive, p.PrimitiveToArtifact, rep.Excluded)
 	fmt.Printf("  by impact class: %v; tiers %v\n", rep.ByClass, rep.TierHistogram)
 	fmt.Printf("  demand-boosted rows: %d (set=%d cleared=%d); gaps: %d\n", rep.DemandRows, rep.DemandSet, rep.DemandCleared, len(rep.Gaps))

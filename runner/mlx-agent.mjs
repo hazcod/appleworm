@@ -19,9 +19,10 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_LOCAL_LLM_URL } from "./local-llm.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BASE = (process.env.APPLEWORM_LOCAL_LLM_URL || "http://127.0.0.1:8899/v1").replace(/\/+$/, "");
+const BASE = (process.env.APPLEWORM_LOCAL_LLM_URL || DEFAULT_LOCAL_LLM_URL).replace(/\/+$/, "");
 const MODEL = process.env.APPLEWORM_LOCAL_LLM_AGENT_MODEL
   || process.env.APPLEWORM_LOCAL_LLM_MODEL
   || process.env.APPLEWORM_LOCAL_LLM_FAST_MODEL

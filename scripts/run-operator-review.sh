@@ -2,9 +2,9 @@
 # APPLEWORM operator-review launcher.
 #
 # This is a one-shot launchd job, separate from the APPLEWORM overseer. It performs an
-# external maintenance pass over the live M2 runtime: inspect doctor/queue/source
+# external maintenance pass over the live runtime host: inspect doctor/queue/source
 # state, fix internal APPLEWORM bugs or blockers, commit/push verified source changes,
-# and activate runtime changes on the M2 without treating overseer telemetry as
+# and activate runtime changes on the runtime host without treating overseer telemetry as
 # sufficient proof.
 
 set -euo pipefail
@@ -194,6 +194,10 @@ capture() {
 }
 
 capture_doctor_with_lock_retry() {
+  if [[ "${SKIP_DOCTOR:-0}" == "1" ]]; then
+    capture "doctor preflight" /bin/bash -lc 'echo "SKIPPED: overseer pass still active past the quiet-wait; doctor preflight omitted to avoid a doctor-lock skip snapshot."'
+    return 0
+  fi
   local max_wait="${APPLEWORM_OPERATOR_REVIEW_DOCTOR_LOCK_WAIT_SEC:-300}"
   case "$max_wait" in ''|*[!0-9]*) max_wait=300 ;; esac
   section "doctor"
@@ -282,9 +286,9 @@ wait_for_overseer_quiet() {
   if (( interval <= 0 )); then interval=5; fi
   while active="$(active_overseer_pass 2>/dev/null)"; do
     if (( waited >= max_wait )); then
-      echo "operator-review: skipped because overseer pass stayed active for ${waited}s" >&2
-      write_state "skipped" "0" "overseer pass still active after ${waited}s: $active"
-      exit 0
+      echo "operator-review: overseer pass still active after ${waited}s; skipping only the doctor-lock capture, emitting the lock-free snapshot" >&2
+      SKIP_DOCTOR=1
+      return 0
     fi
     if [[ "$active" != "$last_active" ]]; then
       echo "operator-review: waiting for $active (${waited}/${max_wait}s)" >&2
@@ -530,7 +534,7 @@ PY
 lease_touch_pid="$!"
 
 cat > "$PROMPT_FILE" <<EOF
-Authorized local APPLEWORM operator-review pass on the M2 runtime host.
+Authorized local APPLEWORM operator-review pass on the runtime host.
 
 This is NOT the APPLEWORM overseer. Treat overseer output as one signal only; verify the runtime from outside before trusting queue progress or generated data.
 
@@ -539,10 +543,10 @@ Read and obey ./AGENTS.md, ./CLAUDE.md, skills/appleworm-pass-provenance/SKILL.m
 Current preflight snapshot: $SNAPSHOT_FILE
 
 Objective for this hourly pass:
-1. Review M2 APPLEWORM health and queue progress: doctor, self-audit, git/origin drift, launchd state, hunter/overseer liveness, research-intel verify, top yield queue, recent logs, and whether the queue is actually moving.
+1. Review runtime-host APPLEWORM health and queue progress: doctor, self-audit, git/origin drift, launchd state, hunter/overseer liveness, research-intel verify, top yield queue, recent logs, and whether the queue is actually moving.
 2. Fix internal APPLEWORM bugs/blockers. Do not just record blockers for fixable source, generated-intel, cache, stale-ledger, queue-routing, launcher, verifier, deploy, or doctor defects. Repair the producer/source/state and verify the failing signal is gone.
-3. Preserve M2-generated data. Back up generated JSON before modifying it, and do not overwrite data/intel/apple_research_intel.json or data/intel/apple_research_refresh_ledger.json with stale local/source snapshots.
-4. If source/control-plane edits are needed: keep them minimal, run targeted tests plus the failing verifier, commit, push origin/main, and activate the runtime change on the M2. Because this pass runs on the M2, deployment means rebuilding changed Go binaries when needed, installing launchd plist changes when touched, and restarting only the affected service. Do not restart the hunter unless the fix requires it; wait for a cycle boundary before disruptive actions.
+3. Preserve runtime-host-generated data. Back up generated JSON before modifying it, and do not overwrite data/intel/apple_research_intel.json or data/intel/apple_research_refresh_ledger.json with stale local/source snapshots.
+4. If source/control-plane edits are needed: keep them minimal, run targeted tests plus the failing verifier, commit, push origin/main, and activate the runtime change on the runtime host. Because this pass runs on the runtime host, deployment means rebuilding changed Go binaries when needed, installing launchd plist changes when touched, and restarting only the affected service. Do not restart the hunter unless the fix requires it; wait for a cycle boundary before disruptive actions.
 5. Calaccessd was submitted; do not re-hunt or re-package it.
 6. Finish autonomously-actionable HELD submission packages — do NOT skip them as "external/long-running, not source bugs" (that skip IS the operator-flagged bug, 2026-11-26). For each submissions/* at status=hold, read its typed blocker_class and EXECUTE the fix with a SEPARATE checker, then re-run package-lint: report-structure/apple-facing-fragment -> author the corrected Apple-facing REPORT.md/README.txt as a complete, honest, non-hedged claim; completeness-incomplete/repackage-needed/evidence-integrity -> re-run the package PoC to regenerate provenance-clean evidence and refresh COMPLETENESS.txt/EVIDENCE_MANIFEST.txt; sip-on-content-audit -> schedule ./bin/appleworm-mem verify-vm -sip-on for a genuine distinct-app artifact. Promote only to triage-ready/submit-ready for the OPERATOR send decision; NEVER auto-send to Apple. Do NOT fabricate impact or novelty — insufficient-impact / duplicate / invalid-oracle holds STAY held. Also repair the source deadlock that strands these (a queue-routing/source defect, in scope for objective 2): runner/overseer.mjs packageUpgradeReviewAutoFinalize classifies and re-holds without executing the nextAction, and runner/hunt-orchestrator.mjs packageNeedsRetackle returns null for status=hold — make an autonomously-actionable held package retackle-eligible and routed to execution, with tests.
 6. If a blocker is genuinely external (hardware, OS setup, credentials, host policy, unavailable Apple/device input), record an exact typed blocker with evidence. Everything internal should be fixed.
@@ -551,7 +555,7 @@ Before finishing:
 - Run ./bin/appleworm-mem research-intel verify.
 - Run ./bin/appleworm-mem doctor.
 - Leave git clean unless an external condition makes that impossible; explain exact residual state.
-- Include a concise final status with: changed files/commit, tests, deployment action, M2 doctor result, and next queue item if no bug needed fixing.
+- Include a concise final status with: changed files/commit, tests, deployment action, runtime-host doctor result, and next queue item if no bug needed fixing.
 EOF
 
 write_state "running" "" "running $PROVIDER operator review"

@@ -709,17 +709,20 @@ def host_build_version() -> str:
 
 def tart_base_builds() -> Set[str]:
     """Builds that already have a Tart base; their raw restore IPSWs are redundant (re-downloadable) and reclaimable."""
-    tart_bin = shutil.which("tart") or next((p for p in ("/opt/homebrew/bin/tart", "/usr/local/bin/tart") if os.path.exists(p)), "")
-    if not tart_bin:
-        log("WARN: `tart` not found; Tart base builds unknown, base-redundant raw IPSWs not reclaimed")
+    appleworm_mem = ROOT / "bin" / "appleworm-mem"
+    if not appleworm_mem.exists():
         return set()
     try:
-        out = subprocess.check_output([tart_bin, "list"], text=True, timeout=30, stderr=subprocess.DEVNULL)
+        payload = json.loads(subprocess.check_output([str(appleworm_mem), "lab-resources", "-json"], cwd=ROOT, text=True, timeout=60))
     except Exception as exc:
-        log(f"WARN: `tart list` failed; Tart base builds unknown: {exc}")
+        log(f"WARN: lab-resources unavailable; Tart base restore IPSWs are not pinned: {exc}")
         return set()
-    # Live `tart list` is the single source of truth for which bases exist (config/lab-resources.yaml drifts).
-    return {m.group(1).upper() for m in re.finditer(r"\bmacos-[0-9][0-9.]*-([0-9A-Za-z]+)-sip(?:on|off)\b", out)} - {""}
+    tart = payload.get("tart") if isinstance(payload, dict) else None
+    tart = tart if isinstance(tart, dict) else {}
+    rows = [row for row in (tart.get("bases") or []) if isinstance(row, dict)]
+    if isinstance(tart.get("verification_target"), dict):
+        rows.append(tart["verification_target"])
+    return {str(row.get("build") or "").strip().upper() for row in rows} - {""}
 
 
 def pinned_restore_builds() -> Set[str]:

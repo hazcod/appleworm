@@ -1,8 +1,11 @@
 package learning
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAuditWalledEscalationsReopensServicedAdministrativePark(t *testing.T) {
@@ -149,5 +152,178 @@ func TestAuditWalledEscalationsKeepsRealHardWallAndSubmittedRows(t *testing.T) {
 	}
 	if len(ListEscalations("open")) != 0 {
 		t.Fatalf("terminal rows should remain walled: %+v", ListEscalations("open"))
+	}
+}
+
+
+func TestAuditWalledEscalationsReopensReachedGate0ArtifactConversionWall(t *testing.T) {
+	root := t.TempDir()
+	SetDataRoot(root)
+	artDir := filepath.Join(root, "work", "leads", "etc", "evidence")
+	if err := os.MkdirAll(artDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	art := filepath.Join(artDir, "crash.ips")
+	if err := os.WriteFile(art, []byte("fault"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	convWall := "hard_wall:primitive=nv::DecompressETC_EAC controlled OOB write; flag=commpage-user arb-write not captured; failed=conversion of the controlled write to a captured Target Flag; alternate=three groom shapes tried; root_cause=PAC gates the stored pointer before the flag read"
+	realWallMissingEv := "hard_wall:primitive=OOB read; flag=commpage-user; failed=no controlled store reached; alternate=tried two-channel grooming; root_cause=load faults before any attacker-controlled store"
+	withEscalationLock(func() {
+		writeEscalations(map[string]Escalation{
+			"reached-conversion": {
+				LeadKey: "reached-conversion", Surface: "ImageIOXPCService",
+				Stage: StageControl, Status: StatusWalled,
+				Evidence: art, WallReason: convWall,
+			},
+			"reached-backlog": {
+				LeadKey: "reached-backlog", Surface: "qlmanage",
+				Stage: StageArtifact, Status: StatusWalled,
+				Evidence: art, WallReason: autoBacklogDeferReason,
+			},
+			"fabricated-primitive": {
+				LeadKey: "fabricated-primitive", Surface: "wasm",
+				Stage: StagePrimitive, Status: StatusWalled,
+				Evidence: "", WallReason: "hard_wall:primitive=none-real (venice-fabricated); flag=n/a; failed=evidence absent; alternate=none; root_cause=phantom",
+			},
+			"artifact-missing-file": {
+				LeadKey: "artifact-missing-file", Surface: "x",
+				Stage: StageArtifact, Status: StatusWalled,
+				Evidence: "work/leads/etc/evidence/missing-file-does-not-exist.ips", WallReason: realWallMissingEv,
+			},
+			"submitted-dup": {
+				LeadKey: "submitted-dup", Surface: "y",
+				Stage: StageControl, Status: StatusWalled,
+				Evidence: art, WallReason: "submitted: OE123; duplicate of already-sent",
+			},
+		})
+	})
+
+	applied := AuditWalledEscalations(WallAuditOptions{Apply: true})
+	entries := map[string]WallAuditEntry{}
+	for _, e := range applied.Entries {
+		entries[e.LeadKey] = e
+	}
+	if entries["reached-conversion"].Decision != WallAuditReopenNow || entries["reached-conversion"].Category != "reached-gate0-artifact-wall" {
+		t.Fatalf("reached conversion wall not reopened: %+v", entries["reached-conversion"])
+	}
+	if entries["reached-backlog"].Decision != WallAuditReopenNow || entries["reached-backlog"].Category != "reached-gate0-artifact-wall" {
+		t.Fatalf("backlog park on banked artifact not reopened: %+v", entries["reached-backlog"])
+	}
+	if entries["fabricated-primitive"].Decision == WallAuditReopenNow {
+		t.Fatalf("fabricated primitive (no artifact) must not auto-reopen as banked artifact: %+v", entries["fabricated-primitive"])
+	}
+	if entries["artifact-missing-file"].Category == "reached-gate0-artifact-wall" {
+		t.Fatalf("staged-artifact with missing evidence file must not count as banked artifact: %+v", entries["artifact-missing-file"])
+	}
+	if entries["submitted-dup"].Decision != WallAuditStayWalled {
+		t.Fatalf("submitted terminal must stay walled even with a banked artifact: %+v", entries["submitted-dup"])
+	}
+	rows := map[string]Escalation{}
+	for _, r := range ListEscalations("open") {
+		rows[r.LeadKey] = r
+	}
+	if rows["reached-conversion"].Status != StatusOpen || rows["reached-conversion"].WallReason != "" || rows["reached-conversion"].NextMutation == "" || rows["reached-conversion"].PreTargetBlocked {
+		t.Fatalf("reached-conversion not reopened actionable: %+v", rows["reached-conversion"])
+	}
+}
+
+
+func TestAuditWalledEscalationsRecapturesReachedArtifactWithMissingEvidence(t *testing.T) {
+	SetDataRoot(t.TempDir())
+	gone := "work/leads/etc/evidence/evicted-artifact-does-not-exist.ips"
+	realWall := "hard_wall:primitive=controlled OOB write; flag=commpage-user not captured; failed=conversion of the controlled write; alternate=two groom shapes; root_cause=PAC gate on the stored pointer"
+	withEscalationLock(func() {
+		writeEscalations(map[string]Escalation{
+			"lost-artifact": {
+				LeadKey: "lost-artifact", Surface: "ImageIOXPCService",
+				Stage: StageArtifact, Status: StatusWalled,
+				Evidence: gone, WallReason: realWall,
+			},
+			"lost-artifact-backlog": {
+				LeadKey: "lost-artifact-backlog", Surface: "qlmanage",
+				Stage: StageControl, Status: StatusWalled,
+				Evidence: gone, WallReason: autoBacklogDeferReason,
+			},
+			"sub-artifact-no-recapture": {
+				LeadKey: "sub-artifact-no-recapture", Surface: "wasm",
+				Stage: StagePrimitive, Status: StatusWalled,
+				Evidence: gone, WallReason: realWall,
+			},
+		})
+	})
+	applied := AuditWalledEscalations(WallAuditOptions{Apply: true})
+	entries := map[string]WallAuditEntry{}
+	for _, e := range applied.Entries {
+		entries[e.LeadKey] = e
+	}
+	if entries["lost-artifact"].Decision != WallAuditReopenNow || entries["lost-artifact"].Category != "reached-artifact-evidence-missing" {
+		t.Fatalf("lost artifact not reopened for recapture: %+v", entries["lost-artifact"])
+	}
+	if entries["lost-artifact-backlog"].Decision != WallAuditReopenNow || entries["lost-artifact-backlog"].Category != "reached-artifact-evidence-missing" {
+		t.Fatalf("backlog park on lost artifact not reopened for recapture: %+v", entries["lost-artifact-backlog"])
+	}
+	if entries["sub-artifact-no-recapture"].Category == "reached-artifact-evidence-missing" {
+		t.Fatalf("sub-artifact stage must not trigger recapture: %+v", entries["sub-artifact-no-recapture"])
+	}
+	for _, r := range ListEscalations("open") {
+		if r.LeadKey == "lost-artifact" {
+			if r.WallReason != "" || !strings.Contains(r.NextMutation, "RECAPTURE_GATE0_ARTIFACT") || r.PreTargetBlocked {
+				t.Fatalf("recapture row not reopened actionable: %+v", r)
+			}
+		}
+	}
+}
+
+
+func TestAuditWalledReachedArtifactRespectsReattemptCooldown(t *testing.T) {
+	root := t.TempDir()
+	SetDataRoot(root)
+	artDir := filepath.Join(root, "work", "leads", "cd", "evidence")
+	if err := os.MkdirAll(artDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	art := filepath.Join(artDir, "crash.ips")
+	if err := os.WriteFile(art, []byte("fault"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	convWall := "hard_wall:primitive=controlled OOB write; flag=commpage-user not captured; failed=conversion; alternate=two shapes; root_cause=PAC gate"
+	now := time.Now().Unix()
+	withEscalationLock(func() {
+		writeEscalations(map[string]Escalation{
+			"fresh-wall": {
+				LeadKey: "fresh-wall", Surface: "ImageIOXPCService",
+				Stage: StageControl, Status: StatusWalled,
+				Evidence: art, WallReason: convWall,
+				LastAttemptUnix: now - 60, AttemptsSinceProgress: 3,
+			},
+			"stale-wall": {
+				LeadKey: "stale-wall", Surface: "ImageIOXPCService",
+				Stage: StageControl, Status: StatusWalled,
+				Evidence: art, WallReason: convWall,
+				LastAttemptUnix: now - 1000000, AttemptsSinceProgress: 3,
+			},
+		})
+	})
+	applied := AuditWalledEscalations(WallAuditOptions{Apply: true})
+	entries := map[string]WallAuditEntry{}
+	for _, e := range applied.Entries {
+		entries[e.LeadKey] = e
+	}
+	if entries["fresh-wall"].Decision != WallAuditStayWalled || entries["fresh-wall"].Category != "reached-artifact-cooldown" {
+		t.Fatalf("freshly-walled reached-artifact must rest on cooldown, not reopen (churn): %+v", entries["fresh-wall"])
+	}
+	if entries["stale-wall"].Decision != WallAuditReopenNow || entries["stale-wall"].Category != "reached-gate0-artifact-wall" {
+		t.Fatalf("stale reached-artifact must re-drive after cooldown: %+v", entries["stale-wall"])
+	}
+	open := map[string]Escalation{}
+	for _, r := range ListEscalations("open") {
+		open[r.LeadKey] = r
+	}
+	if _, ok := open["fresh-wall"]; ok {
+		t.Fatalf("fresh-wall must stay walled during cooldown")
+	}
+	if r, ok := open["stale-wall"]; !ok || r.AttemptsSinceProgress <= 0 {
+		t.Fatalf("stale-wall must reopen with AttemptsSinceProgress preserved+bumped (not reset to 0): %+v", r)
 	}
 }

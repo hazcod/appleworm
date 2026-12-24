@@ -18,7 +18,7 @@ On each new macOS/iOS build, audit these mitigation surfaces for the same bypass
 3. **MTE tag reuse / tag confusion** — look for allocation sites that reuse tags without full zeroing, tag-check elisions in fast paths, or pointer-tag fields stored next to attacker data. Targets: heap groom paths, `vm_allocate`/`kalloc` tag assignment, `memmove` across differently tagged regions.
 4. **kalloc_type type collision** — look for two distinct kernel types placed in the same kalloc_type bucket whose fields overlap usefully when one object is freed and another allocated at the same address. Targets: UAF-to-type-confusion in IOKit, XNU sockets, Mach ports, vouchers, IOSurface.
 5. **Kernel/userland cast-guard skips** — look for `__ptrauth`, `__kptr`, or Swift runtime casts that trust a type token without verifying it, or that fail open when a validation function returns an ignored error.
-6. **MTE-to-non-MTE differential** — a crash that is a non-exploitable tag fault on an MTE host may be a controlled write/exec primitive on the non-MTE M2. The non-MTE reproduction is the real exploitability oracle; the MTE crash is evidence the primitive exists.
+6. **MTE-to-non-MTE differential** — a crash that is a non-exploitable tag fault on an MTE host may be a controlled write/exec primitive on a non-MTE target. The non-MTE reproduction is the real exploitability oracle; the MTE crash is evidence the primitive exists. **The runtime host is an MTE host (`FEAT_MTE=1`).** The non-MTE workaround is a **Tart VM guest** — verified 2026-12-23 on an M5 Ultra host: the configured SIP-on guest `macos-27.4-26d5036l-sipon` reports `FEAT_MTE=0` (FEAT_MTE2/3/4=0). Run the PoC in the VM via `verify-vm -base macos-27.4-26d5036l-sipon -run <poc>`; the guest is non-MTE and SIP-on. `appleworm-mem mte-status` reports the host bits and the workaround.
 
 The common bug shape: a **memory primitive reaches a mitigation check that is either absent, mis-applied, or can be forged/confused by the attacker**, allowing the primitive to affect a security-relevant object or control-flow target.
 
@@ -39,7 +39,7 @@ The artifact must prove that a mitigation was bypassed and a security-relevant p
 
 - **PAC bypass**: an authenticated pointer is overwritten with an attacker-forged value and dereferenced successfully, or a controlled pointer survives a PAC check that should have rejected it. Capture faulting PC, target register, and PAC context bits.
 - **CFI bypass**: an indirect branch lands at an attacker-chosen address outside the allowed target set. Capture the branch instruction, target address, and CFI bitmap/hash state.
-- **MTE tag confusion**: a store/load to an attacker-chosen tag succeeds when it should fault, OR a tag fault reveals a controllable primitive. On non-MTE M2, show the same input corrupts an adjacent object and produces a controllable effect.
+- **MTE tag confusion**: a store/load to an attacker-chosen tag succeeds when it should fault, OR a tag fault reveals a controllable primitive. In the non-MTE Tart VM guest, show the same input corrupts an adjacent object and produces a controllable effect.
 - **kalloc_type collision**: a UAF is replaced by a different-typed object and a field overlap gives read/write/free primitive. Capture allocation type IDs, free/realloc sequence, and field-level corruption effect.
 - **Cast-guard skip**: a typed pointer is accepted as a different type and used for a privileged operation. Capture the confused type and the resulting effect.
 
@@ -47,7 +47,7 @@ For every surface the artifact must include:
 1. The **mitigation that should have stopped** the primitive.
 2. The **attacker-controlled input/state** that defeated it.
 3. The **observable success** (controlled read/write/exec, PC control, Target Flag capture).
-4. A **non-MTE M2 reproduction** where relevant, because MTE tag faults alone are not a submission.
+4. A **non-MTE target reproduction** where relevant, because MTE tag faults alone are not a submission.
 
 ## Known walls
 
@@ -75,7 +75,7 @@ Record the reusable heuristic:
 
 ```bash
 ./bin/appleworm-mem learn -surface <binary:function> \
-  -claim "Mitigation X can be bypassed by Y because Z; non-MTE M2 path proves controlled primitive" \
+  -claim "Mitigation X can be bypassed by Y because Z; non-MTE target path proves controlled primitive" \
   -validated
 ```
 
@@ -86,7 +86,7 @@ On a host that cannot reproduce the MTE path (non-MTE only):
   -surface <binary:function> \
   -strategy disasm-anchored-mitigation-audit \
   -outcome hold \
-  -note "MTE_HOST_REQUIRED: primitive reproduced on non-MTE M2; needs MTE device to confirm bypass of tag checks"
+  -note "MTE_HOST_REQUIRED: primitive reproduced on non-MTE target; needs MTE device to confirm bypass of tag checks"
 ```
 
 ## Evidence anchor

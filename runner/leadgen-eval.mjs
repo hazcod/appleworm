@@ -7,7 +7,7 @@
 // (a) blind-judge quality head-to-head on a shared seed, and (b) BACKTEST against known findings (the
 // only real FN ground truth: would local have surfaced a lead that actually became a finding?).
 //
-// Usage (run on the M2 with the mlx server up):
+// Usage (run on the runtime host with the mlx server up):
 //   node runner/leadgen-eval.mjs compare  -class file-read/traversal [-n 6] [-cloud claude-sonnet-5] [-judge claude-opus-4-8]
 //   node runner/leadgen-eval.mjs backtest [-n 8] [-cloud ...] [-judge ...]
 //   node runner/leadgen-eval.mjs benchmark -findings findings.json [-bench runner/testdata/leadgen-benchmarks/apple-like.json]

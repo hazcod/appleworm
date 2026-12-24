@@ -76,7 +76,7 @@ const DEAD = {
   assert.equal(d.code, "maintenance-restart");
 }
 
-// ---- OPPOSITE EDGE 5: a disabled checkout must never start a hunter (M2-only runtime rule) ----
+// ---- OPPOSITE EDGE 5: a disabled checkout must never start a hunter (runtime-host-only rule) ----
 {
   const d = hunterRelaunchDecision({ ...DEAD, locallyDisabled: true, hunterAlive: false });
   assert.equal(d.action, "skip");

@@ -4628,6 +4628,63 @@ def hunt_launchd_running():
     )
 
 
+OVERSEER_SESSION_START_RE = re.compile(r"\[overseer\] session-start unix=(\d+)")
+OVERSEER_SCHEDULED_IDLE_GRACE_SEC = int(env_float("APPLEWORM_OVERSEER_SCHEDULED_IDLE_GRACE_SEC", 600))
+
+
+def _newest_overseer_session_start_unix(paths):
+    """Newest `[overseer] session-start unix=` stamp across the job's own log paths."""
+    newest = 0
+    for p in paths:
+        try:
+            with open(p, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - 65536))
+                data = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        for m in OVERSEER_SESSION_START_RE.finditer(data):
+            newest = max(newest, int(m.group(1)))
+    return newest
+
+
+def launchd_scheduled_idle(label, now_unix=None):
+    """True when an interval-scheduled one-shot overseer job is loaded, healthy, and its
+    newest pass started within one interval + grace.
+
+    On the runtime host the overseer is a gui LaunchAgent (`RunAtLoad=false`,
+    `StartInterval=N`, no KeepAlive): each fire runs ONE pass and exits, so between passes
+    no `overseer.mjs` process exists. Probing only for a live process reported the
+    interval-scheduled overseer as DEAD between every pass (2026-12-23..24). The interval
+    and log paths are read from `launchctl print` (derived, never hardcoded); a non-zero
+    last exit or a session-start older than interval+grace keeps the DEAD path.
+    """
+    status = {"completed": True}
+    out = sh("launchctl print %s 2>/dev/null" % shlex.quote(label), timeout=5, status=status)
+    if not status.get("completed", True):
+        return PROBE_INCOMPLETE
+    if not out:
+        return False
+    m = re.search(r"run interval = (\d+) seconds", out)
+    if not m:
+        return False
+    interval = int(m.group(1))
+    st = parse_launchctl_job_state(out)
+    if st["exit"] not in (None, 0):
+        return False
+    paths = []
+    for key in ("stdout path", "stderr path"):
+        pm = re.search(r"(?m)^\s*%s = (.+)$" % key, out)
+        if pm:
+            paths.append(pm.group(1).strip())
+    newest = _newest_overseer_session_start_unix(paths)
+    if newest <= 0:
+        return False
+    now = int(now_unix if now_unix is not None else time.time())
+    return (now - newest) <= interval + OVERSEER_SCHEDULED_IDLE_GRACE_SEC
+
+
 def _lock_held(lock_name):
     """Tri-state lockf probe: held / not held / probe never completed."""
     try:
@@ -7183,6 +7240,8 @@ def overseer_process_live():
         critical_proc_alive("overseer.mjs"),
         critical_proc_alive("run-overseer.sh"),
         launchd_running("system/com.appleworm.overseer"),
+        launchd_running("gui/%d/com.appleworm.overseer" % os.getuid()),
+        launchd_scheduled_idle("gui/%d/com.appleworm.mlx-overseer" % os.getuid()),
         overseer_lock_held(),
     )
 
@@ -8232,7 +8291,6 @@ def audit():
             "last_finding_hours": min(fin_age_h, 9999),
             "findings": [self_audit_finding_to_json(f) for f in findings],
             "actions": actions,
-            "nonactionable_crit_keys": list(DEPLOY_NONBLOCKING_CRIT_KEYS),
             "updated_unix": now(),
             "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now())),
         })

@@ -46,6 +46,7 @@ trap cleanup EXIT
 
 AGENT_FILES=(
   "com.appleworm.hunt.plist"
+  "com.appleworm.hunt-events-rotate.plist"
   "com.appleworm.headroom.plist"
   "com.appleworm.headroom-k3.plist"
   "com.appleworm.jackalope.plist"

@@ -56,11 +56,28 @@ function runReconcile({ backfillOut = "backfilled escalations: 0 new row(s)", re
 // No-op stays a no-op (no churn reported when nothing changed).
 {
   const { result, calls } = runReconcile();
-  assert.equal(calls.length, 5, "backfill + reconcile + backlog + aliases + submitted-overlap all run on a clean ledger");
+  assert.equal(calls.length, 5, "backfill + reconcile + backlog + wall-audit + grants-backfill all run on a clean ledger");
   assert.ok(calls.some((c) => c[0] === "escalate-reconcile" && c[1] === "backlog"), "the stalled-churn backlog defer must be wired into every pass (else leads that reach a primitive but never convert re-lease forever)");
-  assert.ok(calls.some((c) => c[0] === "escalate-reconcile" && c[1] === "aliases"), "the alias-twin reconcile must be wired into every pass");
-  assert.ok(calls.some((c) => c[0] === "escalate-reconcile" && c[1] === "submitted-overlap"), "the submitted-overlap retire must be wired into every pass");
+  assert.ok(calls.some((c) => c[0] === "wall-audit" && c[1] === "-apply"), "the false-wall reopener must be wired into every pass (else dead leads rot and shrink the chain pool)");
+  assert.ok(calls.some((c) => c[0] === "chain" && c[1] === "grants-backfill"), "the composition-fuel grant backfill must be wired into every pass (else untyped grants earn $0 as floor primitives)");
   assert.equal(result, "");
+}
+
+// The new chain-loop wires surface their changes when they actually act.
+{
+  const calls = [];
+  const sandbox = {
+    console: { log() {} },
+    mem(args) {
+      calls.push([...args]);
+      if (args[0] === "wall-audit") return "wall-audit: rows=12 applied=3 decisions={reopen_now:3}";
+      if (args[0] === "chain") return "chain grants-backfill: examined=576 filled=54 skipped=521 unknown=1 dry-run=false";
+      return "";
+    },
+  };
+  const result = vm.runInNewContext(`${block}; runEscalationReconcile();`, sandbox, { timeout: 5000 });
+  assert.match(result, /3 false wall\(s\) reopened/);
+  assert.match(result, /54 grant\(s\) typed/);
 }
 
 // The stalled-churn backlog defer surfaces when it retires leads — the wiring that was missing

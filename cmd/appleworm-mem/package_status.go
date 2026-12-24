@@ -193,8 +193,12 @@ func cmdPackageStatus(args []string) {
 		fmt.Fprintln(os.Stderr, "package-status: sent requires -lead (no stable lead is recorded for this package)")
 		os.Exit(2)
 	}
-	if sip := strings.ToLower(strings.TrimSpace(*requiredSIP)); sip != "" && sip != "on" && sip != "off" && !strings.EqualFold(sip, packageStatusClearSentinel) {
-		fmt.Fprintln(os.Stderr, "package-status: -required-sip must be on, off, or NONE (clear)")
+	// The clear sentinel (NONE) must pass validation: writePackageStatusRecord
+	// already empties required_sip on it, but the CLI rejected "none" before the
+	// sentinel could run, leaving required_sip=on sticky forever (no in-CLI way to
+	// clear a lab-base-absent hold). Accept "", on, off, and the sentinel.
+	if err := validatePackageStatusRequiredSIPFlag(*requiredSIP); err != nil {
+		fmt.Fprintln(os.Stderr, "package-status:", err)
 		os.Exit(2)
 	}
 	if packageStatusRequiresValidation(canon) {
@@ -254,6 +258,18 @@ func cmdPackageStatus(args []string) {
 	}
 	fmt.Printf("package-status: %s\n", rec.Status)
 	fmt.Printf("path: %s\n", rec.Path)
+}
+
+// validatePackageStatusRequiredSIPFlag accepts the typed SIP states plus the
+// deliberate clear sentinel (NONE), which writePackageStatusRecord normalizes to
+// an empty required_sip. Rejecting the sentinel here made a sticky required_sip
+// unclearable from the CLI.
+func validatePackageStatusRequiredSIPFlag(raw string) error {
+	sip := strings.ToLower(strings.TrimSpace(raw))
+	if sip == "" || sip == "on" || sip == "off" || strings.EqualFold(strings.TrimSpace(raw), packageStatusClearSentinel) {
+		return nil
+	}
+	return fmt.Errorf("-required-sip must be on, off, or %s", packageStatusClearSentinel)
 }
 
 // packageStatusCLITypedHoldError refuses to mint an untyped operator/external

@@ -225,65 +225,13 @@ func appleCVEInventoryTargets(inv *appleCVEHostInventory, component, vulnClass s
 			}
 		}
 	}
-	if len(byIdentity) == 1 {
-		for _, p := range byIdentity {
-			return []string{p}
-		}
-	}
-	return appleCVEInventoryTwinTargets(inv, byIdentity, component)
-}
-
-const appleCVEInventoryTwinRoot = "/System/iOSSupport"
-
-// appleCVEInventoryTwinTargets admits an ambiguous match only when every candidate is the same
-// install path rooted at / and at /System/iOSSupport (the dyld Twin: the macOS framework is often a
-// version-string stub whose implementation is the iOSSupport image). It then also admits the
-// same-name <Name>Core image under /System/Library/SubFrameworks. Any other ambiguity stays nil.
-func appleCVEInventoryTwinTargets(inv *appleCVEHostInventory, byIdentity map[string]string, component string) []string {
-	if len(byIdentity) != 2 {
+	if len(byIdentity) != 1 {
 		return nil
 	}
-	var plain, twin string
-	for id, p := range byIdentity {
-		if strings.HasPrefix(id, appleCVEInventoryTwinRoot+"/") {
-			twin = p
-		} else {
-			plain = p
-		}
+	for _, p := range byIdentity {
+		return []string{p}
 	}
-	if plain == "" || twin == "" || appleCVEInventoryImageIdentity(strings.TrimPrefix(twin, appleCVEInventoryTwinRoot)) != appleCVEInventoryImageIdentity(plain) {
-		return nil
-	}
-	out := []string{plain, twin}
-	core := appleCVEInventoryNormalize(component) + "core"
-	var cores []string
-	for _, list := range [][]string{inv.DSC, inv.OnDisk} {
-		for _, p := range list {
-			if !strings.HasPrefix(p, "/System/Library/SubFrameworks/") {
-				continue
-			}
-			for _, n := range appleCVEInventoryPathNames(p) {
-				if appleCVEInventoryNormalize(n) == core {
-					cores = append(cores, p)
-					break
-				}
-			}
-		}
-	}
-	// Prefer the shortest spelling per identity (unversioned install name).
-	best := map[string]string{}
-	for _, p := range cores {
-		id := appleCVEInventoryImageIdentity(p)
-		if cur, ok := best[id]; !ok || len(p) < len(cur) {
-			best[id] = p
-		}
-	}
-	if len(best) == 1 {
-		for _, p := range best {
-			out = append(out, p)
-		}
-	}
-	return out
+	return nil
 }
 
 // appleCVEComponentTargetsForRow is the row-aware mapper: the hand table first, the host

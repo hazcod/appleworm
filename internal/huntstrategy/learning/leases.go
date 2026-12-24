@@ -2,9 +2,12 @@ package learning
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -43,6 +46,40 @@ func writeLeases(m map[string]leaseRec) {
 	_ = atomicWriteFile(leasesFile(), b, 0o644)
 }
 
+// workerDead reports whether a "pid-N" lease holder's process is gone, so its lease can be
+// reclaimed immediately instead of pinning the lead for the full TTL. Abnormal worker deaths
+// (SIGKILL, provider-cap exit, source-reload restart) skip ReleaseWorker, so without this a dead
+// frontier cycle's leases starve live workers for up to the TTL (observed 2026-12-24: 11/11
+// pid-keyed conversion leases held by dead PIDs locked every top-EV plan). Only pid-keyed workers
+// are checkable; cycle-keyed ("cycle-...") and unparseable workers fall back to TTL expiry.
+// Conservative: a reused PID reads as alive, so a live lease is NEVER wrongly reclaimed (TTL is the
+// backstop for the reuse edge).
+func workerDead(worker string) bool {
+	const pfx = "pid-"
+	worker = strings.TrimSpace(worker)
+	if !strings.HasPrefix(worker, pfx) {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(worker[len(pfx):]))
+	if err != nil || pid <= 1 {
+		return false
+	}
+	switch err = syscall.Kill(pid, 0); {
+	case err == nil:
+		return false
+	case errors.Is(err, syscall.ESRCH):
+		return true
+	default:
+		return false
+	}
+}
+
+// leaseReclaimable is the single rule for garbage-collecting a lease row: its TTL expired OR its
+// pid-keyed holder process is gone. Shared by every GC loop so the expiry logic is defined once.
+func leaseReclaimable(r leaseRec, now int64) bool {
+	return now >= r.Unix+r.TTL || workerDead(r.Worker)
+}
+
 // ActiveLease reports whether key is currently held by any worker. It also
 // garbage-collects expired rows so queue scoring observes the same lease view
 // as LeaseLead.
@@ -57,7 +94,7 @@ func ActiveLease(key string) bool {
 		now := time.Now().Unix()
 		changed := false
 		for k, r := range m {
-			if now >= r.Unix+r.TTL {
+			if leaseReclaimable(r, now) {
 				delete(m, k)
 				changed = true
 				continue
@@ -90,7 +127,7 @@ func LeaseLead(key, worker string, ttlSec int64) bool {
 		m := readLeases()
 		now := time.Now().Unix()
 		for k, r := range m { // gc expired leases
-			if now >= r.Unix+r.TTL {
+			if leaseReclaimable(r, now) {
 				delete(m, k)
 			}
 		}
@@ -162,7 +199,7 @@ func RenewWorker(worker string, ttlSec int64) int {
 		now := time.Now().Unix()
 		changed := false
 		for k, r := range m {
-			if now >= r.Unix+r.TTL {
+			if leaseReclaimable(r, now) {
 				delete(m, k)
 				changed = true
 				continue

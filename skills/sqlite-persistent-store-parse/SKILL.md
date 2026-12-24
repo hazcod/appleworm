@@ -76,7 +76,7 @@ Accept only one of:
 - **Crash IPS in the distinct victim.** `procName` is the consumer (daemon/importer/QuickLook extension), not the harness. The parse leaf from §2.3 (or a frame under it) is on the faulting thread. FAR is non-zero and in mapped memory, or the faulting access is attacker-derived (what-register traced to a DB byte). Read `procName`, `procPath`, ESR (load vs. store), and `.dext` or extension path from the `.ips` itself. Price by domain and rung from the artifact (`apple-target-flags` §1): a load at a controlled address is register-control, the lowest rung.
 - **Observable side effect in the victim.** A dtrace/unified-log line showing the privileged consumer executed the leaf on attacker-chosen bytes, or captured state/leaked bytes the attacker could not otherwise supply (full `LEAK_ORACLE_VALID=1` audit from `info-leak-aslr` §3a applies to leak claims).
 
-Also required: the baseline-valid-DB control (no fault), the delivery-boundary trace from §5, `ORACLE_VALID=1` on any state-change claim, and the faulting-leaf disasm showing the missing guard. Verify on the shipping SIP-on build, in the consumer's default runtime (no GuardMalloc, DYLD_INSERT, shrunken stacks). MTE tag-fault on the M5 host does not mean unexploitable; reproduce on the non-MTE M2 (§2a).
+Also required: the baseline-valid-DB control (no fault), the delivery-boundary trace from §5, `ORACLE_VALID=1` on any state-change claim, and the faulting-leaf disasm showing the missing guard. Verify on the shipping SIP-on build, in the consumer's default runtime (no GuardMalloc, DYLD_INSERT, shrunken stacks). MTE tag-fault on the M5 host does not mean unexploitable; reproduce on a non-MTE target (§2a).
 
 ## 8. Known walls
 

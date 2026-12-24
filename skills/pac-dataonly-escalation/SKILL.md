@@ -21,7 +21,7 @@ Before claiming control-flow:
 2. Record whether attacker controls pointer bytes, adjacent discriminator/context bytes, allocation timing, and first authenticated use.
 3. If authenticated branch fails, keep the IPS/log as blocked-path evidence and pivot to unsigned consumers of the same corrupted object.
 4. If authenticated call target works, prove it in victim with a unique marker effect, not just non-crash.
-5. If MTE/MIE host turns the path into tag-fault noise, reproduce the controlled write/read/use on the non-MTE M2 before final claim.
+5. If MTE/MIE host turns the path into tag-fault noise, reproduce the controlled write/read/use on a non-MTE target before final claim.
 
 ## 3. Prefer Data-Only Security State First
 Look for unsigned authorization decisions before control-flow:

@@ -62,10 +62,30 @@ type tartRefreshBlocker struct {
 	NextAction  string `json:"next_action"`
 }
 
+// tartHostSkipDetail reports whether the resolved current host declares the
+// tart capability. A host without it (e.g. an MLX-only node with no Tart
+// install) must SKIP the Tart doctor checks with a surfaced note instead of
+// hard-failing on "tart binary unavailable" -- that failure is a host-identity
+// artifact, not a capability gap on the declared runtime host.
+func tartHostSkipDetail(res labresources.Resources) (string, bool) {
+	host := res.ResolveCurrentHost()
+	if host.HasCapability("tart") {
+		return "", false
+	}
+	id := strings.TrimSpace(host.ID)
+	if id == "" {
+		id = "unknown"
+	}
+	return fmt.Sprintf("skipped: host %s declares no tart capability; Tart checks stay authoritative on hosts that do", id), true
+}
+
 func doctorTartVMHealth() (bool, bool, string) {
 	res, err := loadLabResources("")
 	if err != nil {
 		return false, true, "lab resources unavailable: " + err.Error()
+	}
+	if skipDetail, skip := tartHostSkipDetail(res); skip {
+		return true, false, skipDetail
 	}
 	if _, err := exec.LookPath("tart"); err != nil {
 		return false, true, "tart binary unavailable: " + err.Error()
@@ -118,6 +138,9 @@ func doctorTartInventoryReconciliation() (bool, bool, string) {
 	res, err := loadLabResources("")
 	if err != nil {
 		return false, true, "lab resources unavailable: " + err.Error()
+	}
+	if skipDetail, skip := tartHostSkipDetail(res); skip {
+		return true, false, skipDetail
 	}
 	if _, err := exec.LookPath("tart"); err != nil {
 		return false, true, "tart binary unavailable: " + err.Error()
@@ -218,6 +241,9 @@ func doctorTartContainmentPosture() (bool, bool, string) {
 	res, err := loadLabResources("")
 	if err != nil {
 		return false, true, "lab resources unavailable: " + err.Error()
+	}
+	if skipDetail, skip := tartHostSkipDetail(res); skip {
+		return true, false, skipDetail
 	}
 	if _, err := exec.LookPath("tart"); err != nil {
 		return false, true, "tart binary unavailable: " + err.Error()

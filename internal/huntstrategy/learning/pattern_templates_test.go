@@ -1,0 +1,158 @@
+package learning
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/hazcod/appleworm/internal/ips"
+)
+
+func TestDefaultPatternTemplatesAreComplete(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	if len(templates) < 10 {
+		t.Fatalf("want >=10 built-in exploit pattern templates, got %d", len(templates))
+	}
+	ids := map[string]bool{}
+	for _, tpl := range templates {
+		if tpl.ID == "" || tpl.Name == "" {
+			t.Fatalf("template missing id/name: %+v", tpl)
+		}
+		if ids[tpl.ID] {
+			t.Fatalf("duplicate template id %q", tpl.ID)
+		}
+		ids[tpl.ID] = true
+		if len(tpl.ConversionSteps) == 0 {
+			t.Fatalf("template %q has no conversion steps", tpl.ID)
+		}
+		if tpl.Oracle == "" {
+			t.Fatalf("template %q has no oracle", tpl.ID)
+		}
+	}
+	for _, want := range []string{"device-served-oob-info-leak", "pac-bypass-signed-pointer-reuse", "kernel-rw-to-root-ppl-sptm", "generic-rung-conversion", "generic-capability-conversion"} {
+		if !ids[want] {
+			t.Fatalf("missing built-in template %q", want)
+		}
+	}
+}
+
+func TestLoadPatternTemplatesRuntimeOverride(t *testing.T) {
+	old := DataRoot()
+	dir := t.TempDir()
+	SetDataRoot(dir)
+	t.Cleanup(func() { SetDataRoot(old) })
+	raw := `{"templates":[{"id":"device-served-oob-info-leak","name":"Override name","conversion_steps":["custom step"],"oracle":"custom oracle"},{"id":"new-template","name":"New template","conversion_steps":["new step"],"oracle":"new oracle"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "pattern_templates.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadPatternTemplates()
+	byID := map[string]ExploitPatternTemplate{}
+	for _, tpl := range got {
+		byID[tpl.ID] = tpl
+	}
+	if byID["device-served-oob-info-leak"].Name != "Override name" {
+		t.Fatalf("runtime override did not replace built-in: %+v", byID["device-served-oob-info-leak"])
+	}
+	if byID["new-template"].Oracle != "new oracle" {
+		t.Fatalf("runtime extension missing: %+v", byID["new-template"])
+	}
+	if len(got) != len(DefaultPatternTemplates())+1 {
+		t.Fatalf("want built-ins + 1 extension, got %d", len(got))
+	}
+}
+
+func TestLoadPatternTemplatesMalformedFallsBack(t *testing.T) {
+	old := DataRoot()
+	dir := t.TempDir()
+	SetDataRoot(dir)
+	t.Cleanup(func() { SetDataRoot(old) })
+	if err := os.WriteFile(filepath.Join(dir, "pattern_templates.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if len(LoadPatternTemplates()) != len(DefaultPatternTemplates()) {
+		t.Fatal("malformed runtime file must fall back to built-in defaults")
+	}
+}
+
+func TestMatchPatternTemplateRungConversion(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	node := ChainNode{
+		LeadKey: "cd9660-metadata-read", GrantRung: ips.RungArbitraryRead,
+		GrantCapability: CapabilityInfoLeak, Delivery: DeliveryDiskImage,
+		Requires: PositionUID501, Grants: PositionKernel,
+	}
+	tpl := MatchPatternTemplate(node, ips.RungPCControl, "", templates)
+	if tpl.ID != "arbitrary-read-to-code-exec-pac-gadget" && tpl.ID != "kernel-rw-to-root-ppl-sptm" {
+		t.Fatalf("arbitrary-read -> pc-control at kernel matched %q, want a PAC/kernel conversion template", tpl.ID)
+	}
+}
+
+func TestMatchPatternTemplateCapabilityConversion(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	node := ChainNode{
+		LeadKey: "iconservicesagent-pointer-chase", GrantRung: ips.RungArbitraryRead,
+		GrantCapability: CapabilityInfoLeak, Delivery: DeliveryFileOpenHandler,
+		Requires: PositionRemoteNetwork, Grants: PositionAppSandbox,
+	}
+	tpl := MatchPatternTemplate(node, "", string(CapabilityCodeExec), templates)
+	if tpl.ID == "" || len(tpl.ConversionSteps) == 0 {
+		t.Fatalf("capability conversion matched no usable template: %+v", tpl)
+	}
+}
+
+func TestChainConversionPlansRanksByEVGain(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	low := ChainCandidate{
+		ID: "low-chain", EV: 0.2, PotentialEV: 0.4, ComposableNow: false,
+		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "low-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: CapabilityInfoLeak, Delivery: DeliveryXPCMach}}},
+		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "low-lead", From: ips.RungArbitraryRead, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
+	}
+	high := ChainCandidate{
+		ID: "high-chain", EV: 1.0, PotentialEV: 5.0, ComposableNow: false,
+		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "high-lead", GrantRung: ips.RungArbitraryWrite, GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient}}},
+		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "high-lead", From: ips.RungArbitraryWrite, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
+	}
+	plans := ChainConversionPlans([]ChainCandidate{low, high}, templates)
+	if len(plans) != 2 {
+		t.Fatalf("want 2 plans, got %d", len(plans))
+	}
+	if plans[0].LeadKey != "high-lead" || plans[1].LeadKey != "low-lead" {
+		t.Fatalf("plans not ranked by EV gain: %+v", plans)
+	}
+	if plans[0].EVGain != 4.0 || plans[1].EVGain != 0.2 {
+		t.Fatalf("EV gains wrong: %+v", plans)
+	}
+	for _, p := range plans {
+		if p.TemplateID == "" || p.NextExperiment == "" || p.Oracle == "" {
+			t.Fatalf("plan missing template/experiment/oracle: %+v", p)
+		}
+	}
+}
+
+func TestChainConversionPlansSkipsComposable(t *testing.T) {
+	c := ChainCandidate{
+		ID: "done", EV: 1, PotentialEV: 1, ComposableNow: true,
+		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "done-lead", From: ips.RungArbitraryRead, To: ips.RungCodeExec, Position: PositionKernel}},
+	}
+	if plans := ChainConversionPlans([]ChainCandidate{c}, DefaultPatternTemplates()); len(plans) != 0 {
+		t.Fatalf("composable chain must not emit conversion plans: %+v", plans)
+	}
+}
+
+func TestChainConversionPlansWithBlocks(t *testing.T) {
+	c := ChainCandidate{
+		ID: "blocked-chain", EV: 1, PotentialEV: 5, ComposableNow: false,
+		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "blocked-lead", GrantRung: ips.RungArbitraryRead, GrantCapability: CapabilityInfoLeak, Delivery: DeliverySyscall}}},
+		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "blocked-lead", From: ips.RungArbitraryRead, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
+	}
+	blocks := map[string]string{leadRoutingIdentity("blocked-lead"): "escalation-resource-blocker subtype=tart-vm"}
+	plans := ChainConversionPlansWithBlocks([]ChainCandidate{c}, DefaultPatternTemplates(), blocks)
+	if len(plans) != 1 || plans[0].BlockedBy != "escalation-resource-blocker subtype=tart-vm" {
+		t.Fatalf("blocked_by not annotated: %+v", plans)
+	}
+	// A lead with no block keeps an empty BlockedBy.
+	plans2 := ChainConversionPlansWithBlocks([]ChainCandidate{c}, DefaultPatternTemplates(), map[string]string{})
+	if len(plans2) != 1 || plans2[0].BlockedBy != "" {
+		t.Fatalf("unblocked plan should have empty BlockedBy: %+v", plans2)
+	}
+}

@@ -48,14 +48,16 @@ func doctorHostSIPFromStatus(res labresources.Resources, csrutilOut string, csru
 }
 
 func runtimeHostExpectedSIP(res labresources.Resources) (string, string, bool) {
-	hostID := strings.TrimSpace(res.RuntimeHost)
+	// Host-aware: resolve the host this process actually runs on (hostname match
+	// against the hosts list) so a node declared with its own expected_sip is
+	// judged by its own policy, not the runtime_host default's. Falls back to
+	// the runtime_host entry when the hostname matches nothing.
+	host := res.ResolveCurrentHost()
+	hostID := strings.TrimSpace(host.ID)
 	if hostID == "" {
 		return "", "", false
 	}
-	for _, host := range res.Hosts {
-		if strings.TrimSpace(host.ID) != hostID {
-			continue
-		}
+	if hostMatchesListedHost(res, host) {
 		return hostID, strings.ToLower(strings.TrimSpace(host.ExpectedSIP)), true
 	}
 	return hostID, "", false
@@ -71,4 +73,13 @@ func parseDoctorHostSIPStatus(out string) string {
 	default:
 		return ""
 	}
+}
+
+func hostMatchesListedHost(res labresources.Resources, host labresources.Host) bool {
+	for _, h := range res.Hosts {
+		if strings.EqualFold(strings.TrimSpace(h.ID), strings.TrimSpace(host.ID)) {
+			return true
+		}
+	}
+	return false
 }

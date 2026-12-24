@@ -30,7 +30,7 @@ import (
 	"github.com/hazcod/appleworm/internal/labresources"
 )
 
-const verifyVMSmokeRunCommand = "set -e; printf 'verify-vm smoke completed\\n'; sudo -k; sudo -n true; printf 'verify-vm sudo ready\\n'; sw_vers; csrutil status"
+const verifyVMSmokeRunCommand = "set -e; printf 'verify-vm smoke completed\\n'; sudo -k; sudo -n true; printf 'verify-vm sudo ready\\n'; sw_vers; csrutil status; printf 'FEAT_MTE='; sysctl -n hw.optional.arm.FEAT_MTE 2>/dev/null || echo unknown"
 const verifyVMHostMismatchOverrideEnv = "APPLEWORM_VERIFY_VM_ALLOW_HOST_MISMATCH_BASE"
 const verifyVMGuestEnvironmentTimeoutEnv = "APPLEWORM_VERIFY_VM_ENV_PROOF_TIMEOUT"
 const verifyVMGuestEnvironmentDefaultTimeout = 6 * time.Minute

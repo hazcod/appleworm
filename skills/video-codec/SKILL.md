@@ -50,7 +50,7 @@ Blind byte fuzzing dies at the container/NAL parse gate (0/40 reach the decoder)
 ## Gate-0 verify (decode the fault, don't assume)
 
 - STORE at PC (`str`) + WnR=1 = write. A `ldr` at PC = OOB READ = DoS (NEG) — title accordingly (§9f).
-- FAR non-zero, in mapped/tagged memory. MTE tag-fault on M5 = real adjacent-granule write. On the M2 (`FEAT_MTE=0`, §2a) reproduce the controlled neighbor overwrite (groom an adjacent object, show attacker bytes land in it).
+- FAR non-zero, in mapped/tagged memory. MTE tag-fault on M5 = real adjacent-granule write. On the runtime host (`FEAT_MTE=0`, §2a) reproduce the controlled neighbor overwrite (groom an adjacent object, show attacker bytes land in it).
 - Distinct victim in `procName` (VTDecoderXPCService etc.), NOT your harness.
 - Cross-reference the written count/value to the bytes you authored; run 3+ times with different authored counts to kill the coincidence rejection.
 - Target Flag: if you can drive the OOB write to PC control, this is `commpage-user` — pursue the real in-victim capture per apple-target-flags (NO in-process/dlsym/loopback fabrication; the last two fabricated-flag rejections are a standing risk).

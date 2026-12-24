@@ -1,21 +1,21 @@
 ---
 name: appleworm-submission-lifecycle
 description: >
-  Manage, update, and archive Apple Security Bounty submissions inside the M2
+  Manage, update, and archive Apple Security Bounty submissions inside the runtime host
   APPLEWORM staging checkout (`<runtime-root>`). Covers package
   status transitions, lint/zip refresh, portal-reply handling, archiving,
-  research-intel state updates, and the local↔M2 sync/commit/push workflow.
+  research-intel state updates, and the local↔runtime-host sync/commit/push workflow.
 ---
 
-# APPLEWORM Submission Lifecycle on M2
+# APPLEWORM Submission Lifecycle on the runtime host
 
 Use this skill when the user asks to update a submission status, archive a
 submission, record a portal reply, rebuild a ZIP, or mark a finding as
-sent/dead/duplicate on the M2 staging host.
+sent/dead/duplicate on the runtime staging host.
 
 ## Scope and Host
 
-- The live APPLEWORM hunter/overseer runs on the M2 at
+- The live APPLEWORM hunter/overseer runs on the runtime host at
   `<runtime-root>` (see `AGENTS.md`).
 - Submission packages live at `submissions/<id>-<short-title>/`.
 - Apple-facing payload is under `submissions/<id>/apple/`.
@@ -44,7 +44,7 @@ sent/dead/duplicate on the M2 staging host.
 ## Read Current Status
 
 ```bash
-ssh user@<m2-ip>
+ssh user@<runtime-host-ip>
 cd <runtime-root>
 ./bin/appleworm-mem package-status -dir submissions/<id>-<title>
 ```
@@ -123,7 +123,7 @@ mv submissions/<id>-<title> archive/<surface-type>/
 ```
 
 Update `data/intel/apple_research_state.json` with the dead reason. This file is
-gitignored, so it must be preserved via local↔M2 rsync.
+gitignored, so it must be preserved via local↔runtime-host rsync.
 
 ## Portal Replies
 
@@ -137,7 +137,7 @@ After a reply or new evidence:
 2. Update `PACKAGE_STATUS.json` to `follow-up-evidence` or `addendum-ready`.
 3. If attaching a new ZIP, rebuild it with `package-lint -fix-zip-only`.
 4. Leave a copy of the finalized ZIP in `~/Downloads/` on the **local/current
-   machine** (not M2) for portal attachment.
+   machine** (not the runtime host) for portal attachment.
 
 ## Archive Workflow
 
@@ -149,28 +149,28 @@ When a submission is rejected, duplicated, or retired:
    lesson (e.g., "static-only NSEC3 lead invalidated by upstream parser").
 4. Do **not** delete runtime evidence or the original PoC; archive them.
 
-## Local ↔ M2 Sync
+## Local ↔ runtime-host Sync
 
 After changing tracked files (manifest, project memory, reports):
 
 ```bash
 rsync -avz --no-perms \
   <local-research-root>/apple/appleworm/appleworm/data/intel/apple_research_intel.json \
-  user@<m2-ip>:<runtime-root>/data/intel/
+  user@<runtime-host-ip>:<runtime-root>/data/intel/
 
 rsync -avz --no-perms \
   <local-research-root>/apple/appleworm/appleworm/data/intel/apple_research_state.json \
-  user@<m2-ip>:<runtime-root>/data/intel/
+  user@<runtime-host-ip>:<runtime-root>/data/intel/
 
 rsync -avz --no-perms \
   <local-research-root>/apple/memory-snapshot/project_*.md \
-  user@<m2-ip>:<runtime-root>/memory-snapshot/
+  user@<runtime-host-ip>:<runtime-root>/memory-snapshot/
 ```
 
-Then on M2:
+Then on the runtime host:
 
 ```bash
-ssh user@<m2-ip>
+ssh user@<runtime-host-ip>
 cd <runtime-root>
 git add data/intel/apple_research_intel.json memory-snapshot/project_*.md
 git commit -m "appleworm: <short reason>"
@@ -198,7 +198,7 @@ unzip -Z1 submissions/<id>-<title>/apple.zip | \
 ## Common Mistakes
 
 - Editing `PACKAGE_STATUS.json` by hand when `appleworm-mem package-status` exists.
-- Forgetting to sync `apple_research_state.json` (gitignored) to M2 after a mark.
+- Forgetting to sync `apple_research_state.json` (gitignored) to the runtime host after a mark.
 - Marking a lead `submitted` without recording the Apple ticket ID in the note.
 - Leaving stale `submit-ready` on a package after lint starts failing.
 - Pushing internal files inside `apple.zip`.

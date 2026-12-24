@@ -174,6 +174,12 @@ type AppleCVEQuery struct {
 	Version          string
 	Status           string
 	MissReviewStatus string
+	// LeadKey selects ONE exact matrix row by its stable lead key. It exists so
+	// lead lookups never depend on a capped, ordered scan: the matrix grows past
+	// any fixed Limit, and the oldest rows silently became unreachable (observed
+	// 2026-12-24: 11025 rows vs Limit 10000 -> `apple-cves mark -lead` reported
+	// "no apple CVE matrix row matched lead" for rows present in cve.db).
+	LeadKey          string
 	Limit            int
 	NewestFirst      bool
 	OldestFirst      bool
@@ -1392,6 +1398,10 @@ func (s *AppleCVEStore) Matrix(ctx context.Context, q AppleCVEQuery) ([]AppleCVE
 		query += " AND m.miss_review_status = ?"
 		args = append(args, strings.TrimSpace(q.MissReviewStatus))
 	}
+	if strings.TrimSpace(q.LeadKey) != "" {
+		query += " AND lower(m.lead_key) = lower(?)"
+		args = append(args, strings.TrimSpace(q.LeadKey))
+	}
 	if q.OldestFirst {
 		query += " ORDER BY " + appleCVEVersionOrderSQL("m.version") + " ASC, m.release_date ASC, " + appleCVEVulnLookupPriorityOrderSQL() + " DESC, m.cve_id ASC"
 	} else if q.NewestFirst {
@@ -1771,9 +1781,13 @@ func (s *AppleCVEStore) Mark(ctx context.Context, cveID, advisoryURL, product, c
 	return s.MarkWithBlocker(ctx, cveID, advisoryURL, product, component, status, evidence, "")
 }
 
-// MarkWithBlocker is the filter-mode twin of MarkLeadTargetsWithBlocker: the
-// typed blocker code is normalized and persisted to diff_blocker_code instead
-// of being dropped (the CLI printed blocker=<code> while the column stayed '').
+// MarkWithBlocker is the filter-path (cve/advisory/product/component) mark with
+// the TYPED variant-diff blocker code. The filter path used to print
+// "blocker=<code>" while writing nothing to diff_blocker_code, so a stated
+// blocker was silently dropped and later audits re-derived a verdict from
+// evidence prose (observed 2026-12-24 on CVE-2024-44282 visionOS/watchOS
+// Foundation rows). A stated code is authoritative and persisted; an empty code
+// keeps the legacy prose inference and leaves the column untouched.
 func (s *AppleCVEStore) MarkWithBlocker(ctx context.Context, cveID, advisoryURL, product, component, status, evidence, blockerCode string) error {
 	if cveID == "" || status == "" {
 		return fmt.Errorf("mark requires cve id and status")
@@ -1788,8 +1802,12 @@ func (s *AppleCVEStore) MarkWithBlocker(ctx context.Context, cveID, advisoryURL,
 	}
 	now := time.Now().Format(time.RFC3339Nano)
 	substatus, reason := appleCVEStatusContextForMark(status, evidence)
-	query := `UPDATE apple_cve_matrix SET status=?, status_substatus=?, status_reason=?, diff_evidence=?, diff_blocker_code=?, last_diffed=?, updated_at=? WHERE cve_id=?`
-	args := []any{status, substatus, reason, evidence, normalizedBlocker, now, now, cveID}
+	query := `UPDATE apple_cve_matrix SET status=?, status_substatus=?, status_reason=?, diff_evidence=?, last_diffed=?, updated_at=? WHERE cve_id=?`
+	args := []any{status, substatus, reason, evidence, now, now, cveID}
+	if AppleCVEBlockerCodeStated(normalizedBlocker) {
+		query = `UPDATE apple_cve_matrix SET status=?, status_substatus=?, status_reason=?, diff_evidence=?, diff_blocker_code=?, last_diffed=?, updated_at=? WHERE cve_id=?`
+		args = []any{status, substatus, reason, evidence, normalizedBlocker, now, now, cveID}
+	}
 	if advisoryURL != "" {
 		query += " AND advisory_url=?"
 		args = append(args, advisoryURL)

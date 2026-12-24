@@ -84,7 +84,14 @@ func AuditWalledEscalations(opts WallAuditOptions) WallAuditResult {
 			e.NextMutation = entry.NextMutation
 			e.LastAttemptUnix = now
 			if entry.Decision == WallAuditReopenNow {
-				e.AttemptsSinceProgress = 0
+				if entry.Category == "reached-gate0-artifact-wall" || entry.Category == "reached-artifact-evidence-missing" {
+					// preserve + bump the stuck-counter so the stale re-attempt backoff grows across
+					// re-drives: a reached-artifact lead that keeps re-walling at the conversion rung is
+					// re-attempted on a lengthening cooldown, not every overseer pass (anti-churn).
+					e.AttemptsSinceProgress = e.AttemptsSinceProgress + 1
+				} else {
+					e.AttemptsSinceProgress = 0
+				}
 				e.PreTargetBlocked = false
 				e.PreTargetBlockedSet = false
 			} else {
@@ -131,6 +138,32 @@ func classifyWalledEscalation(key string, e Escalation, active findingIdentities
 		base.Decision = WallAuditStayWalled
 		base.Category = "submitted-terminal"
 		base.Reason = "submitted/package terminal row is not a wall-audit reopen candidate"
+		return base
+	}
+	if escalationHasBankedArtifact(e) {
+		if reachedArtifactReopenOnCooldown(e) {
+			base.Decision = WallAuditStayWalled
+			base.Category = "reached-artifact-cooldown"
+			base.Reason = "reached-artifact wall is re-driven on the stale re-attempt backoff; cooldown not yet elapsed, resting this pass"
+			return base
+		}
+		base.Decision = WallAuditReopenNow
+		base.Category = "reached-gate0-artifact-wall"
+		base.Reason = "a banked on-disk Gate-0 artifact proves this primitive fired across the boundary; the wall is a conversion/flag-stage block, not a disproof"
+		base.NextMutation = reachedArtifactConversionMutation(e)
+		return base
+	}
+	if escalationLostBankedArtifact(e) {
+		if reachedArtifactReopenOnCooldown(e) {
+			base.Decision = WallAuditStayWalled
+			base.Category = "reached-artifact-cooldown"
+			base.Reason = "reached-artifact (evidence-missing) wall is re-captured on the stale re-attempt backoff; cooldown not yet elapsed, resting this pass"
+			return base
+		}
+		base.Decision = WallAuditReopenNow
+		base.Category = "reached-artifact-evidence-missing"
+		base.Reason = "row reached the Gate-0 artifact rung but its banked evidence file is gone (evicted or a stale pre-rename path); re-capture the artifact rather than staying walled"
+		base.NextMutation = recaptureArtifactMutation(e)
 		return base
 	}
 	if isAdministrativeParkReason(reason) {
@@ -360,4 +393,82 @@ func leadDossierClosureSuppressesEscalation(e Escalation, m LeadWorkspaceManifes
 		return true
 	}
 	return !escalationResourceParkCleared(e)
+}
+
+// escalationHasBankedArtifact reports that this walled row sits at or past the
+// Gate-0 artifact rung AND still has a concrete on-disk evidence path. The loop
+// only advances Stage to artifact/control/flag once a crash FAR or captured leak
+// exists, so a syntactically complete hard wall on such a row is a conversion/
+// flag-stage block (PAC, R/W, exfil), never a primitive disproof -- the primitive
+// is proven by the banked artifact. Keyed on the typed Stage enum and the typed
+// Evidence path only (never wall prose), and gated on the artifact STILL existing
+// so a lost/re-capture row or a bogus high stage with no banked evidence is not
+// treated as proven. This is the structural self-heal for reached-primitive walls
+// that the operator flagged: a conversion/PAC/flag block is the next exploit-stage
+// queue, not a terminal ceiling.
+func escalationHasBankedArtifact(e Escalation) bool {
+	if escalationStageBelowArtifact(e.Stage) {
+		return false
+	}
+	ev := strings.TrimSpace(e.Evidence)
+	if ev == "" || strings.ContainsAny(ev, " \t\n") || !strings.Contains(ev, "/") {
+		return false
+	}
+	return !escalationEvidencePathMissing(ev)
+}
+
+func reachedArtifactConversionMutation(e Escalation) string {
+	prior := strings.TrimSpace(e.WallReason)
+	if prior != "" {
+		prior = "; prior_wall=" + prior
+	}
+	return "REACHED_GATE0_ARTIFACT (stage=" + string(e.Stage) + ", evidence=" + strings.TrimSpace(e.Evidence) + "): the banked on-disk artifact proves the primitive fired across the boundary, so this is a conversion/flag-stage block, not a disproof. Resume at the exploit-stage ladder and drive the SAME primitive to the next rung (controlled write / Target Flag / PC) in the same victim; a conversion-stage wall is valid only with a COMPLETE higher-rung hard wall (exact rung attempted, fresh IPS/flag from the failed conversion, >=1 alternate shaping, root cause)" + prior
+}
+
+// escalationLostBankedArtifact is the twin of escalationHasBankedArtifact: a
+// walled row that reached the Gate-0 artifact rung (Stage>=artifact) but whose
+// typed Evidence path no longer resolves on disk. The loop only advances Stage
+// once a crash FAR or captured leak existed, so a missing file is an eviction or
+// a stale pre-rename path, NOT a disproof -- the struct contract says such a
+// banked artifact must be re-captured. Keyed on the typed Stage enum and the
+// typed Evidence path only (never wall prose), reusing escalationEvidencePathMissing
+// as the single source of truth for 'the file is gone'.
+func escalationLostBankedArtifact(e Escalation) bool {
+	if escalationStageBelowArtifact(e.Stage) {
+		return false
+	}
+	ev := strings.TrimSpace(e.Evidence)
+	if ev == "" || strings.ContainsAny(ev, " \t\n") || !strings.Contains(ev, "/") {
+		return false
+	}
+	return escalationEvidencePathMissing(ev)
+}
+
+func recaptureArtifactMutation(e Escalation) string {
+	prior := strings.TrimSpace(e.WallReason)
+	if prior != "" {
+		prior = "; prior_wall=" + prior
+	}
+	return "RECAPTURE_GATE0_ARTIFACT (stage=" + string(e.Stage) + ", missing_evidence=" + strings.TrimSpace(e.Evidence) + "): this lead reached the artifact rung but its banked evidence file is gone (evicted, or a stale pre-rename path). Re-run the lead's PoC against the current SIP-on target to REGENERATE the Gate-0 artifact (crash IPS / leak capture) at a fresh evidence path, then resume conversion. Do not re-wall without re-capturing" + prior
+}
+
+// reachedArtifactReopenOnCooldown rate-limits the reached-artifact conversion/re-capture
+// reopens onto the SAME stale re-attempt backoff the hunter uses (staleCooldownSec: 3h base,
+// doubling to a cap as AttemptsSinceProgress grows). Without it, because the overseer runs
+// `wall-audit -apply` every periodic pass, a lead that keeps re-walling at the conversion rung
+// would reopen->wall->reopen on every pass -- a hot loop that starves fresh work. With it, the
+// lead rests between re-drives and backs off the longer it stays stuck, while never being
+// abandoned (a genuine stage advance resets AttemptsSinceProgress and re-drives it aggressively).
+func reachedArtifactReopenOnCooldown(e Escalation) bool {
+	if e.LastAttemptUnix <= 0 {
+		return false
+	}
+	// staleCooldownSec is 0 until a lead is stuck past staleAttemptThreshold, which would let a
+	// fresh reached-artifact lead reopen every pass; floor it at the base re-attempt backoff so
+	// rate-limiting applies from the first re-drive, growing beyond it as AttemptsSinceProgress climbs.
+	cd := staleCooldownSec(e.AttemptsSinceProgress)
+	if cd < staleReattemptCooldownSec {
+		cd = staleReattemptCooldownSec
+	}
+	return time.Now().Unix()-e.LastAttemptUnix < cd
 }

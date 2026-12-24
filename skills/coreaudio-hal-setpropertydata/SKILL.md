@@ -28,7 +28,7 @@ PreferredChannelLayout is the ONE handler audited and it is guarded. The dispatc
 
 ## Gate-0 verify (mandatory)
 
-A crash **.ips whose `procName` is `coreaudiod`** (distinct victim, uid=0), faulting inside the SetPropertyData path with a **non-zero FAR in mapped memory** (decode the faulting instruction: `str`=write candidate, `ldr`=read; FAR=0 = NULL-deref DoS = NEG). The sandboxed sender only produces the MIG message; the crash must fire in coreaudiod. Reproduce controlled-write on the non-MTE M2 (§2a).
+A crash **.ips whose `procName` is `coreaudiod`** (distinct victim, uid=0), faulting inside the SetPropertyData path with a **non-zero FAR in mapped memory** (decode the faulting instruction: `str`=write candidate, `ldr`=read; FAR=0 = NULL-deref DoS = NEG). The sandboxed sender only produces the MIG message; the crash must fire in coreaudiod. Reproduce controlled-write on a non-MTE target (§2a).
 
 ## The appleworm-mem loop
 

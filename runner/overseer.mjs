@@ -11,10 +11,10 @@
 // Run:  node runner/overseer.mjs                 (one pass)
 //       APPLEWORM_OVERSEER_INTERVAL_MS=3600000 node runner/overseer.mjs   (loop hourly)
 
-import { localLLMChat } from "./local-llm.mjs";
+import { localLLMChat, localLLMEnabled, localLLMBase, localLLMModel } from "./local-llm.mjs";
 import { renderActionCard } from "./notify.mjs";
 import { codexArgsForRoute, resolveCodexBin, resolveCodexRoute, codexCapState, settleCodexExec } from "./codex-model.mjs";
-import { runK3Agent, k3Available, isK3ProviderError } from "./k3-agent.mjs";
+import { runK3Agent, runOpenAICompatibleAgent, k3Available, isK3ProviderError } from "./k3-agent.mjs";
 import { runVeniceAgent, veniceAvailable, veniceProfileForRole, isVeniceProviderError } from "./venice-agent.mjs";
 import { ensureHeadroomProxy } from "./headroom.mjs";
 import { HEADLESS_CLAUDE_DISALLOWED_TOOLS } from "./lib/provider-spawn.mjs";
@@ -87,8 +87,16 @@ const MODEL = process.env.APPLEWORM_OVERSEER_MODEL || "claude-opus-5-5";
 // K3 billing is healthy; this keeps the self-improvement pass from stalling on
 // a capped frontier backend.
 const K3_PREFERRED = (process.env.APPLEWORM_PREFER_CODEX_OVER_K3 || "1") === "0";
+// Self-improving MLX-only node (blastoise rig, frontier-tier GLM over oMLX). OFF by default so the
+// M2 overseer (codex/k3/venice/claude) is unaffected; the blastoise wrapper sets this to 1.
+const MLX_OVERSEER_ENABLED = process.env.APPLEWORM_MLX_OVERSEER_ENABLED === "1";
+const MLX_OVERSEER_TEMPERATURE = (() => { const t = Number(process.env.APPLEWORM_MLX_OVERSEER_TEMPERATURE); return Number.isFinite(t) && t >= 0 && t <= 2 ? t : 0.4; })();
 const CODEX_BIN = resolveCodexBin();
-const CODEX_ROUTE = resolveCodexRoute("overseer"); // Sol-low critical route, probed with safe fallback
+// MLX-only node skips this probe: resolveCodexRoute spawns `codex debug models` at module load, which
+// hangs with no codex provider configured (blastoise). Gated so M2 (flag off) keeps the real probe.
+const CODEX_ROUTE = MLX_OVERSEER_ENABLED
+  ? { role: "overseer", class: "critical", model: "", reasoningEffort: "", label: "mlx-only-no-codex", isKnownGoodFallback: false, catalogSource: "mlx-only" }
+  : resolveCodexRoute("overseer"); // Sol-low critical route, probed with safe fallback
 const CODEX_MODEL = CODEX_ROUTE.model;
 // danger-full-access, not workspace-write: codex's workspace-write sandbox blocks writes
 // to .git/ (index.lock), so the overseer could NOT commit its own fixes when running on
@@ -790,6 +798,46 @@ async function runCodexOverseer(prompt) {
   return settled.out;
 }
 
+// OpenAI-compatible provider descriptor for the local oMLX endpoint (no auth; loopback only).
+const MLX_OVERSEER_PROVIDER = {
+  id: "mlx",
+  label: "MLX",
+  config: () => ({
+    baseUrl: localLLMBase(),
+    model: localLLMModel("quality"),
+    apiKey: process.env.APPLEWORM_LOCAL_LLM_API_KEY || "local", // local oMLX ignores it; non-empty so hasAuth passes the gate
+    maxTokens: nonNegativeInt(process.env.APPLEWORM_MLX_OVERSEER_MAX_TOKENS, 1000000),
+    hasAuth: true,
+  }),
+  timeoutMs: () => nonNegativeInt(process.env.APPLEWORM_MLX_OVERSEER_TIMEOUT_MS, 1800000), // 30m: deep multi-turn source work
+  classifyFailure: (status) => ({ failureKind: status >= 500 ? "transient" : "rejected", errorType: String(status) }),
+  writeQuotaCircuit: () => null,
+  clearQuotaCircuit: () => {},
+  error: (message) => new Error(message),
+  requestBody: ({ cfg, messages, tools, maxTokens }) => {
+    const body = { model: cfg.model, messages, max_tokens: maxTokens || cfg.maxTokens, temperature: MLX_OVERSEER_TEMPERATURE };
+    if (tools && tools.length) body.tools = tools;
+    return body;
+  },
+};
+
+// MLX-only self-improvement backend for the blastoise rig. Mirrors runK3Overseer but drives the
+// local OpenAI-compatible endpoint; gated by MLX_OVERSEER_ENABLED so M2 is never affected.
+async function runMLXOverseer(prompt) {
+  if (!localLLMEnabled()) throw new Error("local MLX not enabled (APPLEWORM_LOCAL_LLM != 1)");
+  const system = `Authorized local APPLEWORM self-improvement pass. Work only inside ${ROOT}. Do not target third-party systems or collect unrelated data. You may improve APPLEWORM source, skills, and docs, but source/control-plane edits must be verified and leave git clean via a commit before the pass ends. If the defect is inside APPLEWORM source authority, implement and verify it; proposals, memory writes, learn/intervene rows, and feedback rows alone are not fixes. Do not record blockers for fixable APPLEWORM queue, doctor, research-intel, cache, generated-data, routing, or launcher defects; repair the producer/source/state and verify the blocker is gone. Only when the blocker is truly external (hardware, OS setup, credentials, host policy, or unavailable Apple/device input) record an exact typed blocker with evidence instead of editing symptoms. Verify every symbol, offset, path, and command with a tool before asserting it; never cite a symbol you have not looked up this pass. Keep any change minimal, run relevant local verification, and include the required final overseer line.`;
+  const { transcript } = await runOpenAICompatibleAgent({
+    provider: MLX_OVERSEER_PROVIDER,
+    prompt,
+    system,
+    maxTurns: 60,
+    allowedTools: ["Read", "Grep", "Glob", "Bash", "Edit", "Write"],
+    disallowedTools: ["Bash(sudo *)", "Bash(rm -rf *)", "Bash(rm *)", "Bash(git rebase*)", "Bash(git reset --hard*)", "Bash(git push --force*)", "Bash(git push -f *)"],
+    cwd: ROOT,
+  });
+  return transcript;
+}
+
 async function runK3Overseer(prompt) {
   if (!k3Available()) throw new Error("Kimi K3 API key not configured");
   Object.assign(process.env, await ensureHeadroomProxy("k3"));
@@ -1314,6 +1362,8 @@ function cliFlagHealth() {
     ["yield-xcode-json", ["yield-plan", "xcode", "-json", "-text", "App Sandbox to TCC protected bytes"]],
     ["chain-list-json", ["chain", "list", "-json", "-n", "3", "-status", "all"]],
     ["chain-compose-json", ["chain", "compose", "-json", "-n", "3", "-status", "all", "-health-probe"]],
+    ["chain-conversions-compact", ["chain", "conversions", "-compact", "-n", "3"]],
+    ["chain-candidates-json", ["chain", "candidates", "-json", "-dry-run", "-n", "3"]],
     ["bounty-rewards-json", ["bounty-rank", "rewards", "-json"]],
     ["bounty-leads-json", ["bounty-rank", "leads", "-json", "-n", "3", "-min-reward", "100000"]],
     ["research-summary-json", ["research-intel", "summary", "-json"]],
@@ -2139,23 +2189,16 @@ function rebuildApplewormMemFromCleanCommit(expectedHead) {
   const builtBinary = path.join(buildRoot, "appleworm-mem.clean-new");
   const installTmp = path.join(ROOT, "bin", "appleworm-mem.clean-new");
   fs.mkdirSync(path.dirname(MEM), { recursive: true });
-  let step = "setup";
   try {
-    // Generous timeouts: under vm-heavy host load (load/core >> 10) a 30s git
-    // step ETIMEDOUTs and the parity repair never lands.
-    step = "git clone";
     execFileSync("git", ["clone", "--shared", "--no-checkout", ROOT, checkout], {
-      cwd: ROOT, encoding: "utf8", timeout: 180000,
+      cwd: ROOT, encoding: "utf8", timeout: 30000,
     });
-    step = "git checkout";
     execFileSync("git", ["checkout", "--detach", expectedHead || "HEAD"], {
-      cwd: checkout, encoding: "utf8", timeout: 180000,
+      cwd: checkout, encoding: "utf8", timeout: 30000,
     });
-    step = "go build";
     execFileSync("go", ["build", "-o", builtBinary, "./cmd/appleworm-mem"], {
-      cwd: checkout, encoding: "utf8", timeout: 400000,
+      cwd: checkout, encoding: "utf8", timeout: 120000,
     });
-    step = "go version -m";
     const info = applewormMemBuildInfo(builtBinary);
     if (info.modified) {
       return { ok: false, label: "go version -m bin/appleworm-mem.clean-new", output: "vcs.modified=true after clean committed rebuild" };
@@ -2168,7 +2211,7 @@ function rebuildApplewormMemFromCleanCommit(expectedHead) {
     return { ok: true, label: "clean committed appleworm-mem rebuild" };
   } catch (e) {
     try { fs.unlinkSync(installTmp); } catch {}
-    return { ok: false, label: `clean rebuild step ${step}`, output: String(e?.message || e).trim() };
+    return { ok: false, label: "go version -m bin/appleworm-mem.clean-new", output: String(e?.message || e).trim() };
   } finally {
     fs.rmSync(buildRoot, { recursive: true, force: true });
   }
@@ -4828,7 +4871,6 @@ function appleAdvisoryIndexLag(runMem, product, sinceDays, refetchStaleDays) {
     staleCount: Number(doc.stale_count || 0),
     refetchStaleAfterDays: Number(doc.refetch_stale_after_days || 0),
     stored: Number(doc.stored_releases || 0),
-    missingOutsideWindow: Number(doc.missing_outside_window || 0),
     newest: String(doc.newest_stored_release_date || "none"),
     // Derived bound, not a hardcoded window: refetch only back to the OLDEST advisory the store
     // is actually missing, so a 180d freshness window never costs a 180d refetch.
@@ -4845,7 +4887,6 @@ function appleAdvisoryIndexLag(runMem, product, sinceDays, refetchStaleDays) {
 // blind to two whole advisory releases. This is that actuator. Maker/checker split is explicit:
 // `apple-cves sync` produces, `apple-cves index-lag` (the detector's own oracle) verifies, and
 // a run that does not lower missing_count is reported as still-stale rather than as repaired.
-let lastAdvisoryBackfillMs = 0;
 function advisoryIngestAutoSync(runMem = runMemCapture) {
   if (maintenanceRestartActive()) return { changed: false, result: "" };
   if ((process.env.APPLEWORM_ADVISORY_AUTOSYNC || "1") === "0") return { changed: false, result: "" };
@@ -4859,23 +4900,14 @@ function advisoryIngestAutoSync(runMem = runMemCapture) {
   // (staleCount). Gating on missingCount alone is what kept 73 retro-added CVE rows -- including
   // CVE-2026-43667 (macOS 26.5, AirDrop, "Entry added August 25, 2026") -- permanently invisible:
   // 127115 was stored, so missingCount was 0 and this actuator never ran at all.
-  // Backfill axis (third starvation mode): advisories OLDER than the freshness window that the
-  // store never ingested. index-lag reports them as missing_outside_window but never as
-  // missingCount, so the edge path below is blind to them -- 208 advisories sat un-backfilled
-  // this way. Drain with an uncapped (-since-days 0) sync, throttled so a partial drain cannot
-  // hammer Apple every pass.
-  const outsideWindow = before.missingOutsideWindow || 0;
-  const backfillIntervalMs = positiveInt(process.env.APPLEWORM_ADVISORY_BACKFILL_INTERVAL_MS, 3600000);
-  const backfillDue = outsideWindow > 0 && Date.now() - lastAdvisoryBackfillMs >= backfillIntervalMs;
-  if (before.missingCount <= 0 && before.staleCount <= 0 && !backfillDue) return { changed: false, result: "" };
-  if (backfillDue) lastAdvisoryBackfillMs = Date.now();
-  const sinceDays = backfillDue ? 0 : Math.min(windowDays, Math.max(1, before.oldestMissingAgeDays + 1));
+  if (before.missingCount <= 0 && before.staleCount <= 0) return { changed: false, result: "" };
+  const sinceDays = Math.min(windowDays, Math.max(1, before.oldestMissingAgeDays + 1));
   const sync = runMem(
     ["apple-cves", "sync", "-product", product, "-since-days", String(sinceDays),
       "-refetch-stale-after-days", String(refetchStaleDays), "-json"],
     ADVISORY_SYNC_TIMEOUT_MS,
   );
-  const scope = `since-days=${sinceDays}, refetch-stale=${refetchStaleDays}d` + (backfillDue ? ` (backfill-tail=${outsideWindow})` : "");
+  const scope = `since-days=${sinceDays}, refetch-stale=${refetchStaleDays}d`;
   if (!sync.ok) {
     return { changed: false, result: `advisory sync failed (missing=${before.missingCount}, stale=${before.staleCount}, ${scope}): ${clip(sync.output || "", 200)}` };
   }
@@ -4892,13 +4924,12 @@ function advisoryIngestAutoSync(runMem = runMemCapture) {
   if (!after.ok) {
     return { changed: true, result: `advisory sync ran (${scope}, missing_before=${before.missingCount}, stale_before=${before.staleCount}, ${drift}); oracle re-probe unavailable: ${after.reason}` };
   }
-  const outsideAfter = after.missingOutsideWindow || 0;
-  if (after.missingCount >= before.missingCount && after.staleCount >= before.staleCount && outsideAfter >= outsideWindow) {
-    return { changed: true, result: `advisory sync ran (${scope}, ${drift}) but ingest still stale: missing ${before.missingCount} -> ${after.missingCount}, stale bodies ${before.staleCount} -> ${after.staleCount}, backfill-tail ${outsideWindow} -> ${outsideAfter}` };
+  if (after.missingCount >= before.missingCount && after.staleCount >= before.staleCount) {
+    return { changed: true, result: `advisory sync ran (${scope}, ${drift}) but ingest still stale: missing ${before.missingCount} -> ${after.missingCount}, stale bodies ${before.staleCount} -> ${after.staleCount}` };
   }
   return {
     changed: true,
-    result: `advisory ingest synced (${scope}, ${drift}): missing ${before.missingCount} -> ${after.missingCount}, stale bodies ${before.staleCount} -> ${after.staleCount}, backfill-tail ${outsideWindow} -> ${outsideAfter}, stored ${before.stored} -> ${after.stored}, newest ${after.newest}`,
+    result: `advisory ingest synced (${scope}, ${drift}): missing ${before.missingCount} -> ${after.missingCount}, stale bodies ${before.staleCount} -> ${after.staleCount}, stored ${before.stored} -> ${after.stored}, newest ${after.newest}`,
   };
 }
 
@@ -5115,36 +5146,22 @@ function runEscalationReconcile() {
     const zero = zm ? Number(zm[1]) : 0;
     if (stalled > 0 || zero > 0) notes.push(`${stalled} stalled-churn + ${zero} zero-attempt deferred`);
   } catch {}
-  // Aliases: close an open row under an EXISTING terminal / exact-KILLED-FP verdict on its twin, so a
-  // lead already walled/killed/submitted under one key stops re-leasing under an alias key. Conservative
-  // (closes only a row matching an existing terminal verdict; reopenable). 0 automatic callers before
-  // this -- same "implemented but never scheduled" defect as backlog above (Fork-C never-periodic audit).
-  try {
-    const out = mem(["escalate-reconcile", "aliases"]);
-    const am = /reconciled aliases:\s+(\d+)\s+open row\(s\) closed/i.exec(out || "");
-    if (am && Number(am[1]) > 0) notes.push(`${am[1]} alias-twin(s) closed`);
-  } catch {}
-  // Submitted-overlap: retire an open escalation whose surface is already SUBMITTED and patch-verified
-  // (Apple shipped the fix + a ticket exists), so patch-closed surfaces stop drawing conversion cycles.
-  // Conservative: a submitted-but-unpatched surface stays OPEN for variant hunting (only patch-sufficient
-  // + ticketed rows retire). 0 automatic callers before this.
-  try {
-    const out = mem(["escalate-reconcile", "submitted-overlap", "-apply"]);
-    const om = /submitted-overlap:\s+(\d+)\s+retired/i.exec(out || "");
-    if (om && Number(om[1]) > 0) notes.push(`${om[1]} submitted-overlap retired`);
-  } catch {}
-  // Wall-audit reopener: `wall-audit -dry-run` classifies prior walls, but the reopener (`-apply`) had
-  // NO periodic caller (orphan confirmed by chain_health_audit.wall_audit_effect_finding) -- the same
-  // "implemented but never scheduled" defect as the reconciles above. Weak-hard-walls (reason fails the
-  // five-field GATE-0c hard-wall contract) + typed resource blockers rot as StatusWalled, shrinking the
-  // pool the escalate-first + chain lanes draw from. AuditWalledEscalations flips ONLY reopen_now/
-  // requeue_on_resource (real-hard-wall + needs_human stay closed), sets a FORCED_REVERIFY next mutation,
-  // and a reopened row leaves the walled set so the next audit cannot re-reopen it (idempotent, cannot
-  // churn -- same safety bar as the siblings). Report only when it actually reopened rows.
+  // Wire the false-wall reopener into the periodic loop. `wall-audit -apply` classifies prior
+  // walls and reopens/requeues the high-confidence false ones (weak hard walls, admin parks with
+  // serviced history). Until this wire it had NO periodic caller (self-audit wall-audit-effect
+  // confirmed orphan 2026-12-14), so dead leads rotted and shrank the chain pool. Idempotent.
   try {
     const out = mem(["wall-audit", "-apply"]);
-    const wm = /applied=(\d+)/i.exec(out || "");
-    if (wm && Number(wm[1]) > 0) notes.push(`${wm[1]} weak/stale wall(s) reopened`);
+    const wm = /wall-audit:\s+rows=(\d+)\s+applied=(\d+)/i.exec(out || "");
+    if (wm && Number(wm[2]) > 0) notes.push(`${wm[2]} false wall(s) reopened`);
+  } catch {}
+  // Type the composition fuel: open reached-primitives with a typed requires but grants=unknown
+  // cannot compose into any chain (self-audit grants-coverage WARN). The closed victim-position
+  // table fills the unambiguous ones; ambiguous victims stay unknown for the hunter to type.
+  try {
+    const out = mem(["chain", "grants-backfill"]);
+    const gm = /filled=(\d+)/i.exec(out || "");
+    if (gm && Number(gm[1]) > 0) notes.push(`${gm[1]} grant(s) typed`);
   } catch {}
   return notes.join("; ");
 }
@@ -5697,7 +5714,18 @@ if (deferredCapability) console.log(`[overseer] ${deferredCapability}`);
   let providerFailed = false;
   try {
     const legacyPrimaryBackend = OVERSEER_PRIMARY_BACKEND === "venice" ? "codex" : OVERSEER_PRIMARY_BACKEND;
-    const backendState = await runPreferredVeniceOverseer({
+    let mlxOverseerRan = false;
+    if (MLX_OVERSEER_ENABLED && localLLMEnabled()) {
+      try {
+        result = await runMLXOverseer(prompt);
+        modelRan = true;
+        mlxOverseerRan = true;
+        console.log("[overseer/mlx-primary]", clip(result, 4000));
+      } catch (mlxError) {
+        console.log(`[overseer] MLX primary unavailable (${clip(String(mlxError?.message || mlxError), 200)}); falling back to configured backends.`);
+      }
+    }
+    const backendState = mlxOverseerRan ? { result, modelRan, providerFailed } : await runPreferredVeniceOverseer({
       selected: OVERSEER_PRIMARY_BACKEND === "venice",
       available: () => veniceAvailable(veniceProfileForRole("overseer")),
       runVenice: async () => {

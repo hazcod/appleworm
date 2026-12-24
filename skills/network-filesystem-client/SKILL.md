@@ -91,7 +91,7 @@ Alternative artifacts:
 - `dtrace` probe or kernel log line showing the kext leaf executed with attacker-controlled reply bytes.
 - A controlled kernel memory disclosure capture with the kext on the read path.
 
-SIP-on target required for submission. The headless SIP-off M2 can find crashes, but package-ready findings need SIP-on reproduction per `apple-verify-gates`.
+SIP-on target required for submission. The headless SIP-off runtime host can find crashes, but package-ready findings need SIP-on reproduction per `apple-verify-gates`.
 
 ## 7. Impact / tier
 

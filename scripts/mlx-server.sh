@@ -18,7 +18,7 @@
 #   APPLEWORM_LOCAL_LLM_PORT (default 8899)
 #   APPLEWORM_MLX_VENV (default ~/.appleworm-mlx)
 #
-# Host stability: 30B on the 32GB M2 caused IOGPU memory pressure/panic on 2026-07-06.
+# Host stability: 30B on a 32GB host caused IOGPU memory pressure/panic on 2026-07-06.
 # Do not keep quality resident on the hunt host; use it only as a gated, unload-after burst.
 # The autonomous hunter (runner/hunt-mlx.mjs) defaults to quality when all frontier
 # providers are capped, then unloads the model when frontier comes back.
@@ -35,7 +35,13 @@ elif [[ "$PROFILE" == "quality" ]]; then
 else
   MODEL="$FAST_MODEL"
 fi
-PORT="${APPLEWORM_LOCAL_LLM_PORT:-8899}"
+PORT="${APPLEWORM_LOCAL_LLM_PORT:-}"
+if [[ -z "$PORT" && -n "${APPLEWORM_LOCAL_LLM_URL:-}" ]]; then
+  hostport="${APPLEWORM_LOCAL_LLM_URL#*://}"
+  hostport="${hostport%%/*}"
+  PORT="${hostport##*:}"
+fi
+PORT="${PORT:-8899}"
 LOG="$VENV/server.log"
 PIDF="$VENV/server.pid"
 STATEF="$VENV/server.state"
@@ -125,6 +131,23 @@ actual_profile() {
   fi
 }
 
+# served_model_ids lists the model ids advertised by the live OpenAI-compatible endpoint.
+# The resident server may be omlx (omlx-server) rather than mlx_lm.server; its process args
+# carry no --model, so the endpoint is the ground truth for what is actually served.
+served_model_ids() {
+  curl -s -m 3 "http://127.0.0.1:${PORT}/v1/models" 2>/dev/null | python3 -c '
+import sys, json
+try:
+    j = json.load(sys.stdin)
+    for d in j.get("data", []):
+        mid = d.get("id", "")
+        if mid:
+            print(mid)
+except Exception:
+    pass
+'
+}
+
 write_state() {
   mkdir -p "$VENV"
   printf "model=%s\nprofile=%s\nport=%s\nstarted=%s\n" "$MODEL" "$PROFILE" "$PORT" "$(date -u +%FT%TZ)" > "$STATEF"
@@ -140,6 +163,13 @@ start() {
     local cur
     cur="$(actual_model)"
     if [[ -z "$cur" ]]; then
+      # The resident server may be omlx (omlx-server) whose process args carry no --model.
+      # Ask the live endpoint what it serves; if MODEL is advertised, the server is already
+      # up on the desired model and no restart is needed.
+      if served_model_ids | grep -Fxq "$MODEL"; then
+        echo "mlx-server: already up on :${PORT} (model=$MODEL served by endpoint)"
+        return 0
+      fi
       # Process is up but we could not parse its model; fall back to state and force restart
       # to guarantee the desired model is resident.
       echo "mlx-server: up but actual model unreadable; restarting for $MODEL" >&2
@@ -209,7 +239,9 @@ case "${1:-status}" in
     paused=0
     is_paused && paused=1
     if is_up; then
-      echo "up model=$(actual_model) profile=$(actual_profile) port=$PORT paused=$paused"
+      cur="$(actual_model)"
+      [[ -n "$cur" ]] || cur="$(served_model_ids | head -1)"
+      echo "up model=$cur profile=$(actual_profile) port=$PORT paused=$paused"
     else
       echo "down model= profile=$PROFILE port=$PORT paused=$paused"
     fi

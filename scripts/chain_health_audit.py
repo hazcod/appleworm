@@ -82,6 +82,7 @@ def chain_composability_finding(data=None):
         )
     cands = data.get("candidates") or []
     composable = int(data.get("composable_now") or 0)
+    pending_rung = int(data.get("composable_pending_rung") or 0)
     proven = [c for c in cands if (c.get("proven_tier") or "").strip()]
     if not cands:
         return ("OK", "chain-composability", "no chain candidates in the pool yet", "")
@@ -89,19 +90,20 @@ def chain_composability_finding(data=None):
         return (
             "OK",
             "chain-composability",
-            "%d composable-now chain(s) of %d candidate(s); %d proven-tier"
-            % (composable, len(cands), len(proven)),
+            "%d composable-now chain(s) of %d candidate(s); %d proven-tier; %d pending-rung"
+            % (composable, len(cands), len(proven), pending_rung),
             "",
         )
     # The defect: candidates exist (often proven-tier) but ZERO compose.
     top = ", ".join(_link_lead(c) for c in (proven or cands)[:4]) or "(see `chain gaps`)"
     detail = (
-        "composable_now=0 of %d chain candidate(s) (%d proven-tier). grant_rung IS now derived "
-        "(crash faults cap honestly at register-control); chains still do not compose because no "
-        "proven link grants a capability that satisfies its successor's requires -- local-position "
-        "requires derive to code-exec and a crash-derived grant tops out at register-control. "
-        "Proven links stuck below the required capability: %s"
-        % (len(cands), len(proven), top)
+        "composable_now=0 of %d chain candidate(s) (%d proven-tier; %d structurally composable "
+        "pending only the final rung conversion). grant_rung IS now derived (crash faults cap "
+        "honestly at register-control); chains still do not compose because no proven link grants "
+        "a capability that satisfies its successor's requires -- local-position requires derive to "
+        "code-exec and a crash-derived grant tops out at register-control. Proven links stuck below "
+        "the required capability: %s"
+        % (len(cands), len(proven), pending_rung, top)
     )
     action = (
         "NOT a data-backfill gap -- the grant-rung backfill actuator already shipped and grant_rung "

@@ -190,6 +190,8 @@ func main() {
 		cmdEscalateClassify(os.Args[2:])
 	case "wall-audit":
 		cmdWallAudit(os.Args[2:])
+	case "mte-status":
+		cmdMTEStatus(os.Args[2:])
 	case "escalate-impact-tier":
 		cmdEscalateImpactTier(os.Args[2:])
 	case "escalate-addendum-close":
@@ -1030,6 +1032,19 @@ func huntLaunchdStatuses() []launchdProcStatus {
 		launchdProc("system/com.appleworm.hunt"),
 		launchdProc("gui/" + launchdGUIUserID() + "/com.appleworm.hunt"),
 	}
+}
+
+// doctorMlxRuntimeHost reports whether the running host declares the MLX runtime capability
+// (blastoise). On that host the overseer is the periodic gui/com.appleworm.mlx-overseer job,
+// not the M2 system/com.appleworm.overseer KeepAlive wrapper; the singleton check must accept
+// a loaded periodic job between passes instead of reporting a host-identity artifact.
+func doctorMlxRuntimeHost() bool {
+	res, err := loadLabResources("")
+	if err != nil {
+		return false
+	}
+	host := res.ResolveCurrentHost()
+	return host.HasCapability("mlx") || host.HasCapability("avhs-mlx-runtime")
 }
 
 func huntLaunchdRunning() (bool, string) {
@@ -2000,7 +2015,22 @@ func cmdDoctor(args []string) {
 		ck(workerOK, false, "live hunter workers", workerDetail)
 		overseerScan := overseerProcessIDs()
 		overseerStatuses := []launchdProcStatus{launchdProc("system/com.appleworm.overseer")}
+		mlxHost := doctorMlxRuntimeHost()
+		if mlxHost {
+			overseerStatuses = append(overseerStatuses,
+				launchdProc("gui/"+launchdGUIUserID()+"/com.appleworm.mlx-overseer"),
+				launchdProc("system/com.appleworm.mlx-overseer"))
+		}
 		overseerOK, overseerDetail := liveSingletonOK(overseerScan, overseerStatuses, true)
+		if !overseerOK && mlxHost {
+			// Blastoise's MLX overseer is a periodic StartInterval job (not a persistent KeepAlive
+			// wrapper): a loaded job with 0 runner pids between passes is healthy, not dead.
+			mlxProc := launchdProc("gui/" + launchdGUIUserID() + "/com.appleworm.mlx-overseer")
+			if mlxLoaded, mlxState := launchdStatusLoaded(mlxProc); mlxLoaded {
+				overseerOK = true
+				overseerDetail = fmt.Sprintf("periodic MLX overseer job loaded (%s); 0 persistent runner pid(s)", mlxState)
+			}
+		}
 		overseerHard := livenessHard
 		if !overseerOK {
 			logAge, logAgeKnown := overseerLogAge(filepath.Join("logs", "overseer.out"), filepath.Join("logs", "overseer.err"))
@@ -3000,8 +3030,8 @@ func cmdEscalateReconcile(args []string) {
 	}
 	if len(args) > 0 && args[0] == "backlog" {
 		n := learning.DeferStaleBacklogRows(learning.BacklogDeferStaleThreshold)
-		minAttempts, stale, hardAttempts := learning.StalledNoProgressThresholds()
-		s := learning.DeferStalledNoProgressRows(minAttempts, stale, hardAttempts)
+		minAttempts, stale := learning.StalledNoProgressThresholds()
+		s := learning.DeferStalledNoProgressRows(minAttempts, stale)
 		fmt.Printf("reconciled backlog: %d stale zero-attempt row(s) deferred; %d stalled-no-progress row(s) deferred (recoverable, reopen on blocker-clear/build-bump)\n", n, s)
 		return
 	}
@@ -4724,6 +4754,7 @@ mark a crash-audit signature resolved after deterministic IPS/package/Gate-0 rev
   reach-probe status [-json]                            list leaf-reachability rows
   escalate-reopen -lead K -reason "..."                reopen a false wall without erasing attempt history
   wall-audit [-dry-run|-apply] [-n N] [-json]           classify previous walls and optionally reopen/requeue high-confidence false walls
+  mte-status [-json]                                    report host FEAT_MTE bits and the non-MTE Tart VM guest workaround
 	escalate-impact-tier -lead K [-active=true|false]     explicitly allow/deny sent-package re-entry after an impact-tier change
 	escalate-addendum-close -lead K                       record that sent-ticket progress was reviewed with no impact-tier change (silences the addendum row until new progress)
 	escalate-impact-change -lead K [-enabled=true]        compatibility alias for typed sent-package impact change
@@ -4744,7 +4775,7 @@ mark a crash-audit signature resolved after deterministic IPS/package/Gate-0 rev
   static-lead import|ingest-dir|import-wsolver|list|promote append/list/promote disasm/source-derived hypotheses; never confirmed proof
   yield-plan lanes|for|harness|flags|score|migrate|matrix|stage|analyst|xcode|next|execute [-class C|-cue ID] plan high-yield lane, queue, migration, bonus matrix, stage, rejection, harness, or execute a typed queue intent
   overseer run [-once] [-n N] [-workers N] [-dry-run] [-json]            Go autonomous control loop: select yield queue rows and execute typed intents with bounded goroutines
-  chain candidates|gaps|pivots [-json]                                  ranked chains, missing hops, and unverified pivots by marginal EV
+  chain candidates|gaps|pivots|conversions|grants-backfill [-json]      ranked chains, missing hops, unverified pivots, exploit-development conversion plans, and untyped-grant composition fuel
   pivot record -id ID -build B -verdict proven|refuted|blocked -artifact REF | pivot list [-json]
   chain suggest|list|compose|record|backfill [-n N]                        track confirmed artifacts as chain nodes and next higher-tier upgrade
   package-lint -dir DIR [-json|-structured-json] [-fix|-fix-zip-only|-migrate-legacy] lint/fix apple/REPORT.md, apple/evidence, and package metadata before Apple upload

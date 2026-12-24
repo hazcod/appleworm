@@ -423,6 +423,10 @@ type ChainCandidate struct {
 	leaves        []ChainLink
 	ProbProduct   float64 `json:"prob_product"`
 	ComposableNow bool    `json:"composable_now"`
+	// ComposablePendingRung: every link is complete and every capability handoff matches, and the
+	// ONLY remaining work is the final rung conversion to pc-control/code-exec (the chain is
+	// structurally composable, rung-capped). Distinct from a loose capability handoff.
+	ComposablePendingRung bool `json:"composable_pending_rung,omitempty"`
 	// ComposableOpen: composable AND every link is an open row or a submitted finding (no walled/held link).
 	ComposableOpen       bool    `json:"composable_open"`
 	NeedsHopVerification bool    `json:"needs_hop_verification,omitempty"`
@@ -800,6 +804,9 @@ func buildCandidateCtx(kind string, links []ChainNode, impact ImpactClass, probs
 	// Strict only: every link proven at artifact depth or submitted, positions AND capabilities matched,
 	// no conversion/combination hop left, and the final rung rated pc-control/code-exec.
 	c.ComposableNow = kind == ChainKindPath && allComplete && !loose && !c.RungCapped && !chainHasCombination(links)
+	// Structurally composable but rung-capped: every link complete, every capability handoff matched,
+	// and the only remaining hop is the final rung conversion to pc-control/code-exec.
+	c.ComposablePendingRung = allComplete && !loose && c.RungCapped
 	c.ComposableOpen = c.ComposableNow
 	for _, l := range c.Links {
 		if !l.Open() && l.LinkSource != ChainLinkSourceSubmitted {

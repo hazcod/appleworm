@@ -994,8 +994,9 @@ func TestVerifyVMRunCommandSmokeDefault(t *testing.T) {
 		!strings.Contains(got, "sudo -k") ||
 		!strings.Contains(got, "sudo -n true") ||
 		!strings.Contains(got, "verify-vm sudo ready") ||
-		!strings.Contains(got, "csrutil status") {
-		t.Fatalf("smoke command must emit capability-gate recovery markers: %q", got)
+		!strings.Contains(got, "csrutil status") ||
+		!strings.Contains(got, "FEAT_MTE") {
+		t.Fatalf("smoke command must emit capability-gate recovery markers + guest MTE state: %q", got)
 	}
 	if got := verifyVMRunCommand("echo custom", true); got != "echo custom" {
 		t.Fatalf("explicit smoke run command was overwritten: %q", got)
