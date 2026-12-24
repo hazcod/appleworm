@@ -10,6 +10,8 @@
 		<string>/Users/user/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 		<key>USER</key>
 		<string>user</string>
+		<key>APPLEWORM_TART_BASE_REFRESH_MIN_FREE_GB</key>
+		<string>70</string>
 	</dict>
 	<key>Label</key>
 	<string>com.appleworm.tart-base-refresh</string>
