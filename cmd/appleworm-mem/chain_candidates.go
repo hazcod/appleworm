@@ -107,12 +107,19 @@ func cmdChainGaps(args []string) {
 	jsonOut := fs.Bool("json", false, "emit gap rows as JSON")
 	_ = fs.Parse(args)
 	r := refreshChainCandidates(true)
+	gaps := learning.AnnotateChainGapsWithLeads(r.Gaps, learning.ListEscalations(""))
 	if *jsonOut {
-		emitJSON(r.Gaps)
+		emitJSON(gaps)
 		return
 	}
-	fmt.Printf("chain gaps: %d\n", len(r.Gaps))
-	for _, g := range r.Gaps {
+	fmt.Printf("chain gaps: %d\n", len(gaps))
+	for _, g := range gaps {
 		fmt.Printf("  %s -> %s kind=%q victim=%q EV=%.3f blocked=%d only-excluded-providers=%v convert=%q e.g. %s\n", g.From, g.To, g.Kind, g.VictimContext, g.EV, g.BlockedChains, g.OnlyExcludedProviders, g.Convert, g.ExampleChain)
+		for _, l := range g.OpenLeads {
+			fmt.Printf("    open-lead stage=%s rung=%s cap=%s key=%s\n", l.Stage, l.GrantRung, l.GrantCapability, l.LeadKey)
+			if l.NextMutation != "" {
+				fmt.Printf("      next=%s\n", l.NextMutation)
+			}
+		}
 	}
 }

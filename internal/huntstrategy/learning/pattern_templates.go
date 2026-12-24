@@ -287,7 +287,7 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 			ID: "arbitrary-write-to-pc-control-vtable", Name: "Arbitrary write -> PC control via vtable/callback",
 			Primitives: []string{"arbitrary-write", "vtable", "callback"},
 			Boundaries: []string{"iokit-userclient", "xpc-mach", "syscall", "file-open-handler"},
-			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionKernel), string(PositionRoot)},
+			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon), string(PositionKernel), string(PositionRoot)},
 			Keywords:   []string{"arbitrary-write", "write", "vtable", "callback", "pc", "control"},
 			Rungs:      []string{ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
 			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
@@ -322,6 +322,68 @@ func DefaultPatternTemplates() []ExploitPatternTemplate {
 			RequiredArtifacts: []string{"FLAG_CAPTURED artifact", "exact target/build provenance", "tccutil or register evidence"},
 			Oracle:            "Target Flag audit + tccutil/register evidence",
 			Examples:          []string{"commpage ASB target write", "TCC.db mutation"},
+		},
+		{
+			ID: "register-control-to-pc-control-kernel", Name: "Register control -> arbitrary write (grooming) -> PC control (kernel)",
+			Primitives: []string{"register-control", "oob-write", "uaf", "vtable", "callback"},
+			Boundaries: []string{"iokit-userclient", "syscall", "network-packet", "usb-device"},
+			Positions:  []string{string(PositionKernel)},
+			Keywords:   []string{"register-control", "oob-write", "groom", "heap", "appleraid", "applelvm", "initializevolumes", "vtable", "callback", "pc"},
+			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
+			ConversionSteps: []string{
+				"decode the faulting store and prove attacker control of the value and offset (register-control artifact)",
+				"identify the victim object and its allocation zone/signature; groom a colliding object whose field overlap turns the store into a chosen write",
+				"capture a write readback showing the attacker value at the chosen target",
+				"overwrite an unsigned vtable/callback/function-pointer field consumed by the victim (or a PAC-signed pointer)",
+				"trigger the dispatch and capture the faulting PC/target register in a distinct victim",
+			},
+			TargetFlag:        "commpage-kernel",
+			MitigationFunnel:  "heap-spatial",
+			RequiredArtifacts: []string{"decoded store instruction", "grooming sequence", "write readback", "dispatch instruction decode", "PC-control artifact"},
+			Oracle:            "write readback oracle + PC-control artifact + marker effect",
+			Examples:          []string{"AppleLVMGroup initializeVolumes OOB write", "IOGPUResource replace_backing_bytes"},
+		},
+		{
+			ID: "register-control-to-pc-control-userland", Name: "Register control -> arbitrary write (grooming) -> PC control (userland daemon)",
+			Primitives: []string{"register-control", "oob-write", "uaf", "vtable", "callback"},
+			Boundaries: []string{"xpc-mach", "file-open-handler", "syscall"},
+			Positions:  []string{string(PositionOtherUIDDaemon), string(PositionUID501), string(PositionAppSandbox)},
+			Keywords:   []string{"register-control", "oob-write", "groom", "heap", "streamingunzip", "codec", "resumption", "rowbytes", "stride", "plugin", "xpc"},
+			Rungs:      []string{ips.RungRegisterControl, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Capabilities: []string{string(CapabilityMemWrite), string(CapabilityCodeExec)},
+			ConversionSteps: []string{
+				"decode the faulting store and prove attacker control of the value and offset (register-control artifact)",
+				"identify the victim object/zone and groom a colliding allocation so the store becomes a chosen write",
+				"capture a write readback showing the attacker value at the chosen target",
+				"overwrite an unsigned vtable/callback/function-pointer field consumed by the victim daemon (or a PAC-signed pointer)",
+				"trigger the dispatch and capture the faulting PC/target register in a distinct victim",
+			},
+			TargetFlag:        "commpage-user",
+			MitigationFunnel:  "heap-spatial",
+			RequiredArtifacts: []string{"decoded store instruction", "grooming sequence", "write readback", "dispatch instruction decode", "PC-control artifact"},
+			Oracle:            "write readback oracle + PC-control artifact + marker effect",
+			Examples:          []string{"StreamingUnzipService codec resumption register-control", "ImageIOXPCService plugin rowbytes stride"},
+		},
+		{
+			ID: "info-leak-to-code-exec-pivot", Name: "Info leak / mem-read -> code exec via ASLR defeat + write pivot",
+			Primitives: []string{"info-leak", "arbitrary-read", "mem-read"},
+			Boundaries: []string{"xpc-mach", "file-open-handler", "syscall", "network-packet"},
+			Positions:  []string{string(PositionAppSandbox), string(PositionUID501), string(PositionOtherUIDDaemon), string(PositionBrowserRenderer)},
+			Keywords:   []string{"info-leak", "leak", "mem-read", "read", "aslr", "pointer", "xpc", "plugin"},
+			Rungs:      []string{ips.RungArbitraryRead, ips.RungArbitraryWrite, ips.RungPCControl, ips.RungCodeExec},
+			Capabilities: []string{string(CapabilityInfoLeak), string(CapabilityMemRead), string(CapabilityMemWrite), string(CapabilityCodeExec)},
+			ConversionSteps: []string{
+				"use the leak/mem-read to defeat ASLR and locate a writable control target in the victim",
+				"find a by-design pivot that turns the leaked address into a write or call target (plugin state, callback pointer, file-write -> LaunchAgent)",
+				"verify the pivot on the target build and record the pivot verdict",
+				"capture the converted-capability artifact (PC/code-exec marker) in a distinct victim",
+			},
+			TargetFlag:        "commpage-user",
+			MitigationFunnel:  "pac",
+			RequiredArtifacts: []string{"ASLR-defeat readback", "pivot verification record", "distinct-victim PC/code-exec artifact"},
+			Oracle:            "readback oracle + pivot verification ledger + distinct-victim marker",
+			Examples:          []string{"CoreUI pointer chase mem-read -> code exec", "WebKit XSLT leak -> write conversion"},
 		},
 		{
 			ID: "generic-rung-conversion", Name: "Generic primitive -> higher rung conversion",
@@ -421,8 +483,8 @@ func templateContains(values []string, want string) bool {
 // templateTextMatch reports whether any keyword appears in the node's surface or component class.
 // It is a tie-breaker only, never a gate.
 func templateTextMatch(t ExploitPatternTemplate, node ChainNode) bool {
-	blob := strings.ToLower(node.Surface + " " + node.ComponentClass)
-	for _, kw := range append(append([]string{}, t.Keywords...), t.Primitives...) {
+	blob := strings.ToLower(node.Surface + " " + node.ComponentClass + " " + node.LeadKey)
+	for _, kw := range t.Keywords {
 		kw = strings.ToLower(strings.TrimSpace(kw))
 		if kw == "" {
 			continue
@@ -434,33 +496,69 @@ func templateTextMatch(t ExploitPatternTemplate, node ChainNode) bool {
 	return false
 }
 
+// isGenericPatternTemplate reports whether t is one of the catch-all fallback templates. Generic
+// templates list every rung/capability/boundary/position, so scoring them against a node lets them
+// outscore the specific shape the conversion actually needs; they are therefore used ONLY as the
+// fallback when no specific template matches.
+func isGenericPatternTemplate(t ExploitPatternTemplate) bool {
+	switch t.ID {
+	case "generic-rung-conversion", "generic-capability-conversion", "generic-conversion":
+		return true
+	}
+	return false
+}
+
 // MatchPatternTemplate picks the closest reusable exploit-development shape for a conversion on
-// node. targetRung/targetCapability are the conversion's To values. Returns the best template, or
-// the generic template for the conversion kind when nothing scores.
+// node. targetRung/targetCapability are the conversion's To values. Returns the best SPECIFIC
+// template, or the generic template for the conversion kind when nothing scores.
 func MatchPatternTemplate(node ChainNode, targetRung, targetCapability string, templates []ExploitPatternTemplate) ExploitPatternTemplate {
+	return matchPatternTemplateScored(node, "", "", targetRung, targetCapability, templates)
+}
+
+// matchPatternTemplateScored scores specific templates against the conversion's From and To rungs/
+// capabilities plus the lead's typed facts. For a rung conversion the From rung is weighted equally
+// with the To rung (a template that does not cover the starting rung is the wrong shape); for a
+// capability conversion the From capability is weighted equally with the To capability. Generic
+// templates are excluded from scoring and used only as the kind-matched fallback.
+func matchPatternTemplateScored(node ChainNode, fromRung, fromCapability, targetRung, targetCapability string, templates []ExploitPatternTemplate) ExploitPatternTemplate {
 	bestIdx, bestScore := -1, 0
 	for i, t := range templates {
+		if isGenericPatternTemplate(t) {
+			continue
+		}
 		score := 0
 		if targetRung != "" && templateContains(t.Rungs, targetRung) {
+			score += 4
+		}
+		if fromRung != "" && templateContains(t.Rungs, fromRung) {
 			score += 4
 		}
 		if node.GrantRung != "" && templateContains(t.Rungs, node.GrantRung) {
 			score += 2
 		}
 		if targetCapability != "" && templateContains(t.Capabilities, targetCapability) {
-			score += 3
+			score += 4
+		}
+		if fromCapability != "" && templateContains(t.Capabilities, fromCapability) {
+			score += 4
 		}
 		if node.GrantCapability != "" && templateContains(t.Capabilities, string(node.GrantCapability)) {
-			score += 2
+			score += 1
+		}
+		if fromRung != "" && templateContains(t.Primitives, fromRung) {
+			score += 3
+		}
+		if fromCapability != "" && templateContains(t.Primitives, fromCapability) {
+			score += 3
 		}
 		if node.Grants.Known() && templateContains(t.Positions, string(node.Grants)) {
-			score += 2
+			score += 3
 		}
 		if node.Delivery != "" && templateContains(t.Boundaries, string(node.Delivery)) {
 			score += 2
 		}
 		if templateTextMatch(t, node) {
-			score += 1
+			score += 2
 		}
 		if score > bestScore {
 			bestIdx, bestScore = i, score
@@ -469,9 +567,18 @@ func MatchPatternTemplate(node ChainNode, targetRung, targetCapability string, t
 	if bestIdx >= 0 {
 		return templates[bestIdx]
 	}
-	// fallback: generic template for the conversion kind
+	// fallback: generic template for the conversion KIND (capability vs rung), never the wrong kind
+	want := "generic-rung-conversion"
+	if strings.TrimSpace(targetCapability) != "" {
+		want = "generic-capability-conversion"
+	}
 	for _, t := range templates {
-		if t.ID == "generic-rung-conversion" || t.ID == "generic-capability-conversion" {
+		if t.ID == want {
+			return t
+		}
+	}
+	for _, t := range templates {
+		if isGenericPatternTemplate(t) {
 			return t
 		}
 	}
@@ -499,6 +606,15 @@ type ChainConversionPlan struct {
 	Busy              bool     `json:"busy,omitempty"` // lead is currently leased by another worker
 	CandidateIDs      []string `json:"candidate_ids,omitempty"`
 	CoolingDownSec    int64    `json:"cooling_down_sec,omitempty"` // >0 = lead on stale backoff; demoted below runnable, still listed (GATE-0c)
+	// Lead escalation context (annotated by AnnotateConversionPlansWithLeads): the template is the
+	// reusable exploit-development shape; these fields are the lead-specific state the hunter must act on.
+	LeadBuild                string `json:"lead_build,omitempty"`
+	LeadStatus               string `json:"lead_status,omitempty"`
+	LeadEvidence             string `json:"lead_evidence,omitempty"`
+	LeadEvidenceMissing      bool   `json:"lead_evidence_missing,omitempty"`
+	LeadNextMutation         string `json:"lead_next_mutation,omitempty"`
+	LeadAttemptsSinceProgress int   `json:"lead_attempts_since_progress,omitempty"`
+	LeadWallReason           string `json:"lead_wall_reason,omitempty"`
 }
 
 // ChainConversionPlans aggregates the typed conversions across chain candidates, matches each to an
@@ -526,17 +642,19 @@ func ChainConversionPlans(cands []ChainCandidate, templates []ExploitPatternTemp
 			a := byKey[key]
 			if a == nil {
 				node := chainNodeForLead(c, cv.Lead)
-				targetRung, targetCap := "", ""
+				targetRung, targetCap, fromRung, fromCap := "", "", "", ""
 				if cv.Kind == ChainConversionRung {
 					// To is "pc-control/code-exec" (or a single rung)
 					parts := strings.Split(cv.To, "/")
 					if len(parts) > 0 {
 						targetRung = ips.NormalizeRung(parts[0])
 					}
+					fromRung = ips.NormalizeRung(cv.From)
 				} else {
 					targetCap = cv.To
+					fromCap = cv.From
 				}
-				tpl := MatchPatternTemplate(node, targetRung, targetCap, templates)
+				tpl := matchPatternTemplateScored(node, fromRung, fromCap, targetRung, targetCap, templates)
 				next := buildNextExperiment(cv, node, tpl)
 				a = &agg{
 					plan: ChainConversionPlan{
@@ -667,4 +785,40 @@ func DemoteCoolingDownPlans(plans []ChainConversionPlan, cooldowns map[string]in
 		return tierOf(plans[i]) < tierOf(plans[j])
 	})
 	return plans
+}
+
+// AnnotateConversionPlansWithLeads attaches the lead's escalation context (build, evidence, concrete
+// next mutation, progress attempts, wall reason) to each conversion plan and appends the concrete next
+// mutation to NextExperiment. The matched template supplies the reusable exploit-development shape;
+// the escalation's next_mutation supplies the lead-specific step the hunter must actually run, so a
+// generic template never hides the concrete work already queued for the lead.
+func AnnotateConversionPlansWithLeads(plans []ChainConversionPlan, escs map[string]Escalation) []ChainConversionPlan {
+	byKey := map[string]Escalation{}
+	for k, e := range escs {
+		byKey[k] = e
+		byKey[LeadRoutingIdentity(k)] = e
+		byKey[LeadRoutingIdentity(e.LeadKey)] = e
+	}
+	out := make([]ChainConversionPlan, len(plans))
+	copy(out, plans)
+	for i := range out {
+		e, ok := byKey[out[i].LeadKey]
+		if !ok {
+			e, ok = byKey[LeadRoutingIdentity(out[i].LeadKey)]
+		}
+		if !ok {
+			continue
+		}
+		out[i].LeadBuild = e.Build
+		out[i].LeadStatus = string(e.Status)
+		out[i].LeadEvidence = e.Evidence
+		out[i].LeadEvidenceMissing = escalationEvidencePathMissing(e.Evidence)
+		out[i].LeadNextMutation = strings.TrimSpace(e.NextMutation)
+		out[i].LeadAttemptsSinceProgress = e.AttemptsSinceProgress
+		out[i].LeadWallReason = strings.TrimSpace(e.WallReason)
+		if nm := out[i].LeadNextMutation; nm != "" && !strings.Contains(out[i].NextExperiment, nm) {
+			out[i].NextExperiment += "; lead next mutation: " + nm
+		}
+	}
+	return out
 }

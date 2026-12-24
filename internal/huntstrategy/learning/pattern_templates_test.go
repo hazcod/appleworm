@@ -3,6 +3,7 @@ package learning
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hazcod/appleworm/internal/ips"
@@ -154,5 +155,95 @@ func TestChainConversionPlansWithBlocks(t *testing.T) {
 	plans2 := ChainConversionPlansWithBlocks([]ChainCandidate{c}, DefaultPatternTemplates(), map[string]string{})
 	if len(plans2) != 1 || plans2[0].BlockedBy != "" {
 		t.Fatalf("unblocked plan should have empty BlockedBy: %+v", plans2)
+	}
+}
+
+func TestMatchPatternTemplatePrefersSpecificOverGeneric(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	// AppleRAID initializeVolumes register-control -> pc-control at kernel must match the specific
+	// register-control kernel conversion template, never the catch-all generic template.
+	node := ChainNode{
+		LeadKey: "appleraid-lvg-initializevolumes-oob-26b118", GrantRung: ips.RungRegisterControl,
+		GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient,
+		Requires: PositionUID501, Grants: PositionKernel,
+	}
+	tpl := MatchPatternTemplate(node, ips.RungPCControl, "", templates)
+	if tpl.ID != "register-control-to-pc-control-kernel" {
+		t.Fatalf("register-control -> pc-control at kernel matched %q, want register-control-to-pc-control-kernel", tpl.ID)
+	}
+	// A userland daemon register-control lead matches the userland variant.
+	userland := ChainNode{
+		LeadKey: "com-apple-streamingunzipservice-memory-safety-codec-resumption", GrantRung: ips.RungRegisterControl,
+		GrantCapability: CapabilityMemWrite, Delivery: DeliveryXPCMach,
+		Requires: PositionBrowserRenderer, Grants: PositionOtherUIDDaemon,
+	}
+	tpl = MatchPatternTemplate(userland, ips.RungPCControl, "", templates)
+	if tpl.ID != "register-control-to-pc-control-userland" {
+		t.Fatalf("register-control -> pc-control at daemon matched %q, want register-control-to-pc-control-userland", tpl.ID)
+	}
+	// A mem-read -> code-exec capability conversion matches the info-leak pivot template, not the
+	// rung generic (wrong kind).
+	capNode := ChainNode{
+		LeadKey: "coreui-pointer-chase", GrantRung: ips.RungArbitraryRead,
+		GrantCapability: CapabilityMemRead, Delivery: DeliveryXPCMach,
+		Requires: PositionAppSandbox, Grants: PositionAppSandbox,
+	}
+	tpl = MatchPatternTemplate(capNode, "", string(CapabilityCodeExec), templates)
+	if tpl.ID != "info-leak-to-code-exec-pivot" {
+		t.Fatalf("mem-read -> code-exec matched %q, want info-leak-to-code-exec-pivot", tpl.ID)
+	}
+}
+
+func TestMatchPatternTemplateFallbackByConversionKind(t *testing.T) {
+	templates := DefaultPatternTemplates()
+	// Unknown capability target falls back to the capability generic, not the rung generic.
+	node := ChainNode{LeadKey: "unknown-cap-lead"}
+	tpl := MatchPatternTemplate(node, "", "weird-capability", templates)
+	if tpl.ID != "generic-capability-conversion" {
+		t.Fatalf("unknown capability conversion matched %q, want generic-capability-conversion", tpl.ID)
+	}
+	// Unknown rung target falls back to the rung generic.
+	tpl = MatchPatternTemplate(node, "weird-rung", "", templates)
+	if tpl.ID != "generic-rung-conversion" {
+		t.Fatalf("unknown rung conversion matched %q, want generic-rung-conversion", tpl.ID)
+	}
+}
+
+func TestAnnotateConversionPlansWithLeads(t *testing.T) {
+	c := ChainCandidate{
+		ID: "annotated-chain", EV: 1, PotentialEV: 5, ComposableNow: false,
+		Links: []ChainLink{{ChainNode: ChainNode{LeadKey: "annotated-lead", GrantRung: ips.RungRegisterControl, GrantCapability: CapabilityMemWrite, Delivery: DeliveryIOKitUserClient, Requires: PositionUID501, Grants: PositionKernel}}},
+		Conversions: []ChainConversion{{Kind: ChainConversionRung, Lead: "annotated-lead", From: ips.RungRegisterControl, To: ips.RungPCControl + "/" + ips.RungCodeExec, Position: PositionKernel}},
+	}
+	plans := ChainConversionPlans([]ChainCandidate{c}, DefaultPatternTemplates())
+	if len(plans) != 1 {
+		t.Fatalf("want 1 plan, got %d", len(plans))
+	}
+	escs := map[string]Escalation{
+		"annotated-lead": {
+			LeadKey: "annotated-lead", Build: "27.3/26C5056a", Status: StatusOpen,
+			Evidence: "work/verify-vm-evidence/nonexistent.panic", AttemptsSinceProgress: 8,
+			NextMutation: "heap-groom: 8192B kalloc_type zone, attach stage stalled",
+			WallReason:   "base-specific panic",
+		},
+	}
+	got := AnnotateConversionPlansWithLeads(plans, escs)
+	p := got[0]
+	if p.LeadBuild != "27.3/26C5056a" || p.LeadStatus != string(StatusOpen) || p.LeadAttemptsSinceProgress != 8 {
+		t.Fatalf("lead context not attached: %+v", p)
+	}
+	if p.LeadEvidence != "work/verify-vm-evidence/nonexistent.panic" || !p.LeadEvidenceMissing {
+		t.Fatalf("lead evidence/missing not attached: %+v", p)
+	}
+	if p.LeadWallReason != "base-specific panic" {
+		t.Fatalf("lead wall reason not attached: %+v", p)
+	}
+	if !strings.Contains(p.NextExperiment, "lead next mutation: heap-groom: 8192B kalloc_type zone, attach stage stalled") {
+		t.Fatalf("next mutation not appended to NextExperiment: %q", p.NextExperiment)
+	}
+	// A plan whose lead has no escalation keeps empty lead context.
+	got2 := AnnotateConversionPlansWithLeads(plans, map[string]Escalation{})
+	if got2[0].LeadBuild != "" || got2[0].LeadNextMutation != "" {
+		t.Fatalf("unmatched lead should keep empty context: %+v", got2[0])
 	}
 }

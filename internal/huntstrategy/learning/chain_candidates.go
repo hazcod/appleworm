@@ -1054,6 +1054,10 @@ type ChainGap struct {
 	// rung-capped chain still owes; Convert names it, e.g. "file-write -> code-exec @ uid501-unsandboxed".
 	Kind    string `json:"kind,omitempty"`
 	Convert string `json:"convert,omitempty"`
+	// OpenLeads lists open escalation leads whose Requires/Grants match this gap's
+	// missing From -> To transition, highest stage first. Populated by
+	// AnnotateChainGapsWithLeads; empty when no live lead can fill the gap.
+	OpenLeads []ChainGapLead `json:"open_leads,omitempty"`
 }
 
 // ChainGaps aggregates the EV of chains blocked by a missing transition: a live link B whose Requires

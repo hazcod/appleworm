@@ -21,6 +21,13 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 	templates := learning.LoadPatternTemplates()
 	blocks := learning.EscalationHardLeaseBlocks(time.Now().Unix())
 	plans := learning.ChainConversionPlansWithBlocks(r.Candidates, templates, blocks)
+	// Attach the lead's escalation context (build, evidence, concrete next_mutation) so the plan's
+	// next step is the lead-specific work already queued, not only the generic template shape.
+	escs := map[string]learning.Escalation{}
+	for _, e := range learning.ListEscalations("") {
+		escs[e.LeadKey] = e
+	}
+	plans = learning.AnnotateConversionPlansWithLeads(plans, escs)
 	if lead != "" {
 		filtered := make([]learning.ChainConversionPlan, 0, len(plans))
 		for _, p := range plans {
@@ -91,6 +98,18 @@ func cmdChainConversions(args []string) {
 			if p.CoolingDownSec > 0 {
 				blocked += fmt.Sprintf(" | cooldown=%ds", p.CoolingDownSec)
 			}
+			if p.LeadNextMutation != "" {
+				blocked += " | lead-next=" + oneLineTruncHeadTail(p.LeadNextMutation, 320, 140)
+			}
+			if p.LeadStatus != "" && p.LeadStatus != "open" {
+				blocked += " | lead-status=" + p.LeadStatus
+			}
+			if p.LeadBuild != "" {
+				blocked += " | lead-build=" + p.LeadBuild
+			}
+			if p.LeadEvidenceMissing {
+				blocked += " | lead-evidence-missing=true"
+			}
 			fmt.Printf("%2d. +%.2f EV %-10s %s: %s -> %s @ %s | template=%s | oracle=%s%s\n",
 				i+1, p.EVGain, p.Kind, p.LeadKey, p.From, p.To, p.Position, p.TemplateID, p.Oracle, blocked)
 			continue
@@ -102,6 +121,16 @@ func cmdChainConversions(args []string) {
 		if p.Oracle != "" {
 			fmt.Printf("    oracle: %s\n", p.Oracle)
 		}
+		if p.LeadBuild != "" || p.LeadStatus != "" || p.LeadEvidence != "" {
+			fmt.Printf("    lead: build=%s status=%s attempts-since-progress=%d evidence=%s\n",
+				p.LeadBuild, p.LeadStatus, p.LeadAttemptsSinceProgress, p.LeadEvidence)
+			if p.LeadEvidenceMissing {
+				fmt.Printf("    lead evidence path missing on disk\n")
+			}
+		}
+		if p.LeadWallReason != "" {
+			fmt.Printf("    lead wall: %s\n", p.LeadWallReason)
+		}
 		if p.BlockedBy != "" {
 			fmt.Printf("    blocked: %s\n", p.BlockedBy)
 		}
@@ -112,4 +141,26 @@ func cmdChainConversions(args []string) {
 			fmt.Printf("    cooldown: %ds (lead on its stale backoff; demoted below runnable plans)\n", p.CoolingDownSec)
 		}
 	}
+}
+
+// oneLineTrunc collapses whitespace/newlines and truncates to max runes for compact prompt output.
+func oneLineTrunc(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "..."
+}
+
+// oneLineTruncHeadTail keeps the first max runes and the last tail runes of a
+// collapsed line, so compact output preserves both the concrete command at the
+// start of a lead's next_mutation and its final "Next: ..." instruction.
+func oneLineTruncHeadTail(s string, max, tail int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= max || tail <= 0 || tail >= max {
+		return oneLineTrunc(s, max)
+	}
+	return string(r[:max-tail]) + " ... " + string(r[len(r)-tail:])
 }
