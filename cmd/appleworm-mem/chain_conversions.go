@@ -53,6 +53,11 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 	for i := range plans {
 		plans[i].Busy = yieldNextLeadLeaseActive(plans[i].LeadKey)
 	}
+	// Demote conversion plans whose lead is on its escalation stale backoff below runnable ones, so the
+	// hunter first-runnable pick rotates instead of re-picking the same backed-off high-EV lead every
+	// cycle (the conversion-churn the overseer flagged). The lead stays listed (GATE-0c), returning to
+	// its EV rank once the SAME cooldown NextEscalation enforces elapses.
+	plans = learning.DemoteCoolingDownPlans(plans, learning.EscalationStaleCooldowns(time.Now().Unix()))
 	if top > 0 && len(plans) > top {
 		plans = plans[:top]
 	}
@@ -83,6 +88,9 @@ func cmdChainConversions(args []string) {
 			if p.Busy {
 				blocked += " | busy=true"
 			}
+			if p.CoolingDownSec > 0 {
+				blocked += fmt.Sprintf(" | cooldown=%ds", p.CoolingDownSec)
+			}
 			fmt.Printf("%2d. +%.2f EV %-10s %s: %s -> %s @ %s | template=%s | oracle=%s%s\n",
 				i+1, p.EVGain, p.Kind, p.LeadKey, p.From, p.To, p.Position, p.TemplateID, p.Oracle, blocked)
 			continue
@@ -99,6 +107,9 @@ func cmdChainConversions(args []string) {
 		}
 		if p.Busy {
 			fmt.Printf("    busy: true (lead currently leased by another worker)\n")
+		}
+		if p.CoolingDownSec > 0 {
+			fmt.Printf("    cooldown: %ds (lead on its stale backoff; demoted below runnable plans)\n", p.CoolingDownSec)
 		}
 	}
 }

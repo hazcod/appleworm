@@ -498,6 +498,7 @@ type ChainConversionPlan struct {
 	BlockedBy         string   `json:"blocked_by,omitempty"`
 	Busy              bool     `json:"busy,omitempty"` // lead is currently leased by another worker
 	CandidateIDs      []string `json:"candidate_ids,omitempty"`
+	CoolingDownSec    int64    `json:"cooling_down_sec,omitempty"` // >0 = lead on stale backoff; demoted below runnable, still listed (GATE-0c)
 }
 
 // ChainConversionPlans aggregates the typed conversions across chain candidates, matches each to an
@@ -627,5 +628,43 @@ func ChainConversionPlansWithBlocks(cands []ChainCandidate, templates []ExploitP
 			plans[i].BlockedBy = reason
 		}
 	}
+	return plans
+}
+
+// DemoteCoolingDownPlans annotates each plan with the remaining escalation stale-cooldown of its lead
+// (cooldowns keyed by leadRoutingIdentity; see EscalationStaleCooldowns) and STABLY demotes plans whose
+// lead is currently cooling down below the runnable ones. The `chain conversions` STEER picks the first
+// plan without blocked=/busy=, so this stops a reached-primitive conversion on its exponential stale
+// backoff from being re-served as the first plan every cycle while the SAME backoff NextEscalation
+// enforces is still active. The lead is never parked, terminated, or dropped (GATE-0c): it stays in the
+// list and returns to its EV-ranked position the instant its cooldown elapses. No cooldowns => no change.
+func DemoteCoolingDownPlans(plans []ChainConversionPlan, cooldowns map[string]int64) []ChainConversionPlan {
+	if len(cooldowns) == 0 {
+		return plans
+	}
+	for i := range plans {
+		if sec := cooldowns[leadRoutingIdentity(plans[i].LeadKey)]; sec > 0 {
+			plans[i].CoolingDownSec = sec
+		}
+	}
+	// Tier within the EV-sorted list: an actionable runnable plan first, then a cooling-but-actionable
+	// plan (still pickable, just on its backoff), then an unpickable plan (blocked= or busy=) last. The
+	// STEER skips blocked/busy, so sinking them BELOW the cooling-actionable plan stops an unpickable plan
+	// from truncating a cooling-actionable one out of the top-N -- which would drop the lead for the whole
+	// cooldown window instead of merely de-prioritising it (a GATE-0c regression). Stable within a tier
+	// preserves the incoming EV order.
+	tierOf := func(p ChainConversionPlan) int {
+		switch {
+		case p.BlockedBy != "" || p.Busy:
+			return 2
+		case p.CoolingDownSec > 0:
+			return 1
+		default:
+			return 0
+		}
+	}
+	sort.SliceStable(plans, func(i, j int) bool {
+		return tierOf(plans[i]) < tierOf(plans[j])
+	})
 	return plans
 }

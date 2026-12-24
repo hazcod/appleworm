@@ -3784,3 +3784,21 @@ const (
 	GrantRungSourceObserve         = "observe"
 	GrantRungSourceSubmittedLedger = "submitted-ledger"
 )
+
+// EscalationStaleCooldowns returns the remaining stale-backoff cooldown (seconds) for every escalation
+// that is currently cooling down, keyed by leadRoutingIdentity. Default-OPEN by status (CLAUDE.md): the
+// reached-primitive conversions the loop keeps alive are WALLED rows, so an open-only filter would miss
+// the churn (appleraid-applelvmgroup-heap-grooming is status=walled, asp=15). `chain conversions` reads it
+// (DemoteCoolingDownPlans) so a reached-primitive conversion lead on its exponential stale backoff is not
+// re-served as the first plan every cycle while it waits out the SAME cooldown NextEscalation enforces.
+// Derived live from each row's own AttemptsSinceProgress/LastAttemptUnix, never stored, so it cannot drift.
+func EscalationStaleCooldowns(nowUnix int64) map[string]int64 {
+	out := map[string]int64{}
+	for key, e := range readEscalations() {
+		if rem := StaleCooldownRemaining(e.AttemptsSinceProgress, e.LastAttemptUnix, nowUnix); rem > 0 {
+			id := leadRoutingIdentity(key)
+			out[id] = max(out[id], rem) // two open rows may alias to one identity; keep the longer backoff
+		}
+	}
+	return out
+}
