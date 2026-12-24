@@ -789,7 +789,7 @@ def tree_newest_mtime_and_size(path):
     return newest, size
 
 
-def reap_ipsw_temp(now):
+def reap_ipsw_temp(now, aggressive=False):
     removed = 0
     removed_bytes = 0
     for root_glob in IPSW_TEMP_ROOT_GLOBS:
@@ -807,7 +807,7 @@ def reap_ipsw_temp(now):
                 except OSError:
                     continue
                 newest, size = tree_newest_mtime_and_size(e.path)
-                if now - newest < IPSW_TEMP_AGE_H * 3600:
+                if not aggressive and now - newest < IPSW_TEMP_AGE_H * 3600:
                     continue
                 if path_held_open(e.path):
                     continue
@@ -1123,7 +1123,7 @@ def reap_disk():
     cores, _ = reap_cores(now, free < HEAVY_CACHE_FLOOR_GB)
     if cores:
         free = disk_free_gb()
-    ipsw_tmp, _ = reap_ipsw_temp(now)
+    ipsw_tmp, _ = reap_ipsw_temp(now, aggressive=(free < HEAVY_CACHE_FLOOR_GB))
     if ipsw_tmp:
         free = disk_free_gb()
     if free < VARIANT_RECLAIM_FLOOR_GB:

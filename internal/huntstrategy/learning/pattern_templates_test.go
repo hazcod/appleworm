@@ -247,3 +247,29 @@ func TestAnnotateConversionPlansWithLeads(t *testing.T) {
 		t.Fatalf("unmatched lead should keep empty context: %+v", got2[0])
 	}
 }
+
+func TestAnnotateConversionPlansWithGapDemand(t *testing.T) {
+	plans := []ChainConversionPlan{
+		{LeadKey: "gap-lead", EVGain: 0.6, Position: PositionAppSandbox},
+		{LeadKey: "no-gap-lead", EVGain: 3.0, Position: PositionKernel},
+	}
+	escs := map[string]Escalation{
+		"gap-lead": {LeadKey: "gap-lead", Requires: PositionRemoteNetwork, Grants: PositionAppSandbox},
+		"no-gap-lead": {LeadKey: "no-gap-lead", Requires: PositionUID501, Grants: PositionKernel},
+	}
+	gaps := []ChainGap{
+		{From: PositionRemoteNetwork, To: PositionAppSandbox, EV: 26.4, BlockedChains: 16},
+		{From: PositionRemoteNetwork, To: PositionAppSandbox, EV: 10.9, BlockedChains: 6},
+	}
+	got := AnnotateConversionPlansWithGapDemand(plans, escs, gaps)
+	if got[0].GapEV != 37.3 || got[0].GapBlocked != 22 || got[0].GapFrom != string(PositionRemoteNetwork) || got[0].GapTo != string(PositionAppSandbox) {
+		t.Fatalf("gap demand not attached: %+v", got[0])
+	}
+	if got[1].GapEV != 0 || got[1].GapBlocked != 0 {
+		t.Fatalf("unmatched lead should have zero gap demand: %+v", got[1])
+	}
+	// Input plans must not be mutated.
+	if plans[0].GapEV != 0 {
+		t.Fatalf("input plan mutated: %+v", plans[0])
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -28,6 +29,20 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 		escs[e.LeadKey] = e
 	}
 	plans = learning.AnnotateConversionPlansWithLeads(plans, escs)
+	// Attach missing-transition demand: a lead whose Requires -> Grants fills a high-EV ChainGap is
+	// high-leverage even when its own EVGain is modest. Rank by EVGain + GapEV so gap-filling leads
+	// surface at the top of the queue instead of sitting below the top-N cut.
+	plans = learning.AnnotateConversionPlansWithGapDemand(plans, escs, r.Gaps)
+	sort.SliceStable(plans, func(i, j int) bool {
+		pi, pj := plans[i].EVGain+plans[i].GapEV, plans[j].EVGain+plans[j].GapEV
+		if pi != pj {
+			return pi > pj
+		}
+		if plans[i].EVGain != plans[j].EVGain {
+			return plans[i].EVGain > plans[j].EVGain
+		}
+		return plans[i].LeadKey < plans[j].LeadKey
+	})
 	if lead != "" {
 		filtered := make([]learning.ChainConversionPlan, 0, len(plans))
 		for _, p := range plans {
@@ -110,6 +125,9 @@ func cmdChainConversions(args []string) {
 			if p.LeadEvidenceMissing {
 				blocked += " | lead-evidence-missing=true"
 			}
+			if p.GapEV > 0 {
+				blocked += fmt.Sprintf(" | gap-ev=%.2f gap-blocked=%d gap=%s->%s", p.GapEV, p.GapBlocked, p.GapFrom, p.GapTo)
+			}
 			fmt.Printf("%2d. +%.2f EV %-10s %s: %s -> %s @ %s | template=%s | oracle=%s%s\n",
 				i+1, p.EVGain, p.Kind, p.LeadKey, p.From, p.To, p.Position, p.TemplateID, p.Oracle, blocked)
 			continue
@@ -130,6 +148,9 @@ func cmdChainConversions(args []string) {
 		}
 		if p.LeadWallReason != "" {
 			fmt.Printf("    lead wall: %s\n", p.LeadWallReason)
+		}
+		if p.GapEV > 0 {
+			fmt.Printf("    gap demand: EV=%.3f blocked=%d transition=%s -> %s\n", p.GapEV, p.GapBlocked, p.GapFrom, p.GapTo)
 		}
 		if p.BlockedBy != "" {
 			fmt.Printf("    blocked: %s\n", p.BlockedBy)

@@ -615,6 +615,14 @@ type ChainConversionPlan struct {
 	LeadNextMutation         string `json:"lead_next_mutation,omitempty"`
 	LeadAttemptsSinceProgress int   `json:"lead_attempts_since_progress,omitempty"`
 	LeadWallReason           string `json:"lead_wall_reason,omitempty"`
+	// Gap demand (annotated by AnnotateConversionPlansWithGapDemand): the EV of chains blocked by
+	// the missing transition this lead's Requires -> Grants would fill. High GapEV means the lead
+	// sits on the chain composer's biggest bottleneck, so its conversion is high-leverage even when
+	// its own EVGain is modest.
+	GapEV      float64 `json:"gap_ev,omitempty"`
+	GapBlocked int     `json:"gap_blocked,omitempty"`
+	GapFrom    string  `json:"gap_from,omitempty"`
+	GapTo      string  `json:"gap_to,omitempty"`
 }
 
 // ChainConversionPlans aggregates the typed conversions across chain candidates, matches each to an
@@ -818,6 +826,54 @@ func AnnotateConversionPlansWithLeads(plans []ChainConversionPlan, escs map[stri
 		out[i].LeadWallReason = strings.TrimSpace(e.WallReason)
 		if nm := out[i].LeadNextMutation; nm != "" && !strings.Contains(out[i].NextExperiment, nm) {
 			out[i].NextExperiment += "; lead next mutation: " + nm
+		}
+	}
+	return out
+}
+
+// AnnotateConversionPlansWithGapDemand attaches the chain composer's missing-transition demand to
+// each conversion plan whose lead's Requires -> Grants would fill a ChainGap. GapEV is the aggregate
+// EV of chains blocked by that transition, so a plan on the biggest gap is high-leverage even when
+// its own EVGain is modest. Input plans and gaps are not mutated.
+func AnnotateConversionPlansWithGapDemand(plans []ChainConversionPlan, escs map[string]Escalation, gaps []ChainGap) []ChainConversionPlan {
+	type demand struct {
+		ev      float64
+		blocked int
+		from    string
+		to      string
+	}
+	byTransition := map[string]demand{}
+	for _, g := range gaps {
+		key := string(g.From) + ">" + string(g.To)
+		d := byTransition[key]
+		d.ev += g.EV
+		d.blocked += g.BlockedChains
+		d.from = string(g.From)
+		d.to = string(g.To)
+		byTransition[key] = d
+	}
+	byKey := map[string]Escalation{}
+	for k, e := range escs {
+		byKey[k] = e
+		byKey[LeadRoutingIdentity(k)] = e
+		byKey[LeadRoutingIdentity(e.LeadKey)] = e
+	}
+	out := make([]ChainConversionPlan, len(plans))
+	copy(out, plans)
+	for i := range out {
+		e, ok := byKey[out[i].LeadKey]
+		if !ok {
+			e, ok = byKey[LeadRoutingIdentity(out[i].LeadKey)]
+		}
+		if !ok {
+			continue
+		}
+		key := strings.TrimSpace(string(e.Requires)) + ">" + strings.TrimSpace(string(e.Grants))
+		if d, ok := byTransition[key]; ok && d.ev > 0 {
+			out[i].GapEV = d.ev
+			out[i].GapBlocked = d.blocked
+			out[i].GapFrom = d.from
+			out[i].GapTo = d.to
 		}
 	}
 	return out

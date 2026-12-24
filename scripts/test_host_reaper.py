@@ -250,6 +250,37 @@ class HostReaperTests(unittest.TestCase):
             self.assertTrue(young.exists(), "a dir younger than the age gate must survive")
             self.assertTrue(other.exists(), "non-ipsw temp dirs are out of scope")
 
+    def test_reap_ipsw_temp_aggressive_bypasses_age_gate_for_unheld_dirs(self):
+        # Under disk pressure (aggressive=True) a leaked, UNHELD ipsw_extract_* dir is garbage at ANY
+        # age: a pathological below-floor extract churn leaks GB-scale scratch every few minutes, far
+        # faster than the 6h age gate matures, so the age gate must drop while the open-handle guard
+        # (path_held_open) still protects a live extract. Mirrors the steady-state test above.
+        with tempfile.TemporaryDirectory() as td:
+            mod = import_host_reaper("host_reaper_ipsw_temp_aggr")
+            tmp_root = Path(td) / "var" / "folders" / "xx" / "yy" / "T"
+            tmp_root.mkdir(parents=True)
+            now = time.time()
+            stale = tmp_root / "ipsw_extract_remote_dyld111"
+            held = tmp_root / "ipsw_extract_remote_dmg222"
+            young = tmp_root / "ipsw_extract_remote_dyld333"
+            other = tmp_root / "unrelated_tool_tmp"
+            for d in (stale, held, young, other):
+                d.mkdir()
+                (d / "blob").write_bytes(b"x" * 4096)
+            old = now - 7 * 3600
+            for d in (stale, held, other):
+                os.utime(d / "blob", (old, old))
+                os.utime(d, (old, old))
+            mod.OWNER_UID = os.getuid()
+            mod.IPSW_TEMP_ROOT_GLOBS = (str(Path(td) / "var" / "folders" / "*" / "*" / "T"),)
+            with mock.patch.object(mod, "path_held_open", side_effect=lambda p: Path(p) == held):
+                removed, _ = mod.reap_ipsw_temp(now, aggressive=True)
+            self.assertEqual(removed, 2)
+            self.assertFalse(stale.exists(), "stale unheld dir still reaped under pressure")
+            self.assertFalse(young.exists(), "young unheld dir reaped once age gate drops under pressure")
+            self.assertTrue(held.exists(), "a held dir survives under pressure (open-handle guard kept)")
+            self.assertTrue(other.exists(), "non-ipsw temp dirs stay out of scope under pressure")
+
     def test_default_heavy_cache_threshold_is_half_gib(self):
         with tempfile.TemporaryDirectory() as td:
             mod, _, home, _, env = load_configured(td, "host_reaper_half_gib_floor")
