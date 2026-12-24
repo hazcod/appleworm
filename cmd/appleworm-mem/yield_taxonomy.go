@@ -19,6 +19,7 @@ const (
 	yieldQueueKindChainBridge                  = "chain-bridge"
 	yieldQueueKindChainComponent               = "chain-component"
 	yieldQueueKindChainCompose                 = "chain-compose"
+	yieldQueueKindChainConversion              = "chain-conversion"
 	yieldQueueKindChainLaneCluster             = "chain-lane-cluster"
 	yieldQueueKindChainSynthesis               = "chain-synthesis"
 	yieldQueueKindChainUpgrade                 = "chain-upgrade"

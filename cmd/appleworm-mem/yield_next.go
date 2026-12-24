@@ -245,7 +245,7 @@ func yieldNextProducerDeadlinePriority(name string) int {
 		return 2
 	case "feedback", "invalid-command-repairs", "feedback-failure-class-remediation":
 		return 3
-	case "variant-diff-leads", "apple-cves":
+	case "variant-diff-leads", "apple-cves", yieldQueueKindChainConversion:
 		// These emit concrete CVE/changed-leaf work. Start them before
 		// advisory scouts so their bounded scans can finish by the deadline.
 		return 4
@@ -564,6 +564,7 @@ func yieldNextItems(opts yieldNextOptions) []yieldNextItem {
 		{yieldQueueKindChainSynthesis, func(o yieldNextOptions) []yieldNextItem { return yieldNextFromChainSynthesis(o) }},
 		{"chain-bridges", func(o yieldNextOptions) []yieldNextItem { return yieldNextFromChainBridges(o) }},
 		{yieldQueueKindChainCompose, func(o yieldNextOptions) []yieldNextItem { return yieldNextFromChainCompose(o) }},
+		{yieldQueueKindChainConversion, func(o yieldNextOptions) []yieldNextItem { return yieldNextFromChainConversions(o) }},
 		{"chain", func(o yieldNextOptions) []yieldNextItem { return yieldNextFromChain(o) }},
 		{yieldQueueKindConversionPressure, func(o yieldNextOptions) []yieldNextItem { return yieldNextFromConversionPressure(o) }},
 		{yieldNextFinishingLaneProducer, func(o yieldNextOptions) []yieldNextItem { return yieldNextFromFinishingLane(o) }},
@@ -646,6 +647,10 @@ func yieldNextItems(opts yieldNextOptions) []yieldNextItem {
 	t0 = time.Now()
 	sortYieldNextItems(items)
 	items = dedupeYieldNextItems(items)
+	// Dedupe may replace an earlier generic row (e.g. conversion-pressure) with a
+	// higher-ranked concrete row (chain-conversion) at the generic row's position;
+	// re-sort so the surviving row lands at its own actionability rank.
+	sortYieldNextItems(items)
 	if d := time.Since(t0); d > 2*time.Second {
 		fmt.Fprintf(os.Stderr, "[yield-plan next] sort+dedupe took %v\n", d.Round(time.Millisecond))
 	}
@@ -2472,7 +2477,7 @@ func packageReadyConversionRepairItem(item yieldNextItem) bool {
 
 func packageReadyBlockingKind(kind string) bool {
 	switch kind {
-	case yieldQueueKindPackageBlocker, yieldQueueKindPackageRepair, yieldQueueKindPackageUpgrade, yieldQueueKindPackageQuarantine, yieldQueueKindChainComponent, yieldQueueKindChainUpgrade, yieldQueueKindChainLaneCluster, yieldQueueKindCombinedVicinity, yieldQueueKindConversionPressure, yieldQueueKindStaleStage, yieldQueueKindTargetFlagUpgrade, yieldQueueKindImpactUpgrade:
+	case yieldQueueKindPackageBlocker, yieldQueueKindPackageRepair, yieldQueueKindPackageUpgrade, yieldQueueKindPackageQuarantine, yieldQueueKindChainComponent, yieldQueueKindChainUpgrade, yieldQueueKindChainConversion, yieldQueueKindChainLaneCluster, yieldQueueKindCombinedVicinity, yieldQueueKindConversionPressure, yieldQueueKindStaleStage, yieldQueueKindTargetFlagUpgrade, yieldQueueKindImpactUpgrade:
 		return true
 	default:
 		return false
@@ -18683,6 +18688,10 @@ func yieldNextActionabilityScore(item yieldNextItem) int {
 		}
 	case yieldQueueKindChainUpgrade, yieldQueueKindConversionPressure:
 		score += 8
+	case yieldQueueKindChainConversion:
+		// Concrete conversion plans (template + oracle + next experiment) are the
+		// highest-leverage chaining work; rank them ahead of generic pressure rows.
+		score += 20
 	case yieldQueueKindFirmwareStaticLead, yieldQueueKindBootromPatternReplay:
 		score += 5
 	case yieldQueueKindExplorationRecovery:
@@ -18910,7 +18919,7 @@ func yieldNextChainAdvisoryScore(item yieldNextItem) int {
 
 func yieldNextChainAdvisoryKind(kind string) bool {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case yieldQueueKindChainAdmission, yieldQueueKindChainUpgrade, yieldQueueKindChainLaneCluster, yieldQueueKindChainBridge, yieldQueueKindChainCompose, yieldQueueKindConversionPressure:
+	case yieldQueueKindChainAdmission, yieldQueueKindChainUpgrade, yieldQueueKindChainConversion, yieldQueueKindChainLaneCluster, yieldQueueKindChainBridge, yieldQueueKindChainCompose, yieldQueueKindConversionPressure:
 		return true
 	default:
 		return false
@@ -19146,6 +19155,13 @@ func diversifyYieldNextItems(items []yieldNextItem, limit int) []yieldNextItem {
 			},
 		},
 		{
+			insertAt: minInt(4, limit-1),
+			match: func(item yieldNextItem) bool {
+				return item.Kind == yieldQueueKindChainConversion &&
+					yieldNextHighPayoutFrontCandidate(item)
+			},
+		},
+		{
 			insertAt: minInt(5, limit-1),
 			match: func(item yieldNextItem) bool {
 				return limit >= 6 &&
@@ -19262,6 +19278,7 @@ func diversifyYieldNextItems(items []yieldNextItem, limit int) []yieldNextItem {
 	out = promoteYieldNextKindCoverage(out, limit, yieldQueueKindHardwareSynthesis, 3, yieldNextHardwarePromotionInsertAt(out, limit))
 	out = promoteYieldNextKindCoverage(out, limit, yieldQueueKindVariantDiff, 2, minInt(6, limit-1))
 	out = capYieldNextKindInFront(out, limit, yieldQueueKindChainUpgrade, 3)
+	out = capYieldNextKindInFront(out, limit, yieldQueueKindChainConversion, 3)
 	out = capYieldNextKindInFront(out, limit, yieldQueueKindStaleStage, 2)
 	out = capYieldNextKindInFront(out, limit, yieldQueueKindHardwareSynthesis, 1)
 	out = capYieldNextKindInFront(out, limit, yieldQueueKindFirmwareStaticLead, 1)
@@ -19329,6 +19346,7 @@ func diversifyYieldNextItems(items []yieldNextItem, limit int) []yieldNextItem {
 	out = limitYieldNextKindTotal(out, yieldQueueKindBootromPatternReplay, 2)
 	out = limitYieldNextStaticBreadthTotal(out, limit)
 	out = limitYieldNextKindTotal(out, yieldQueueKindChainUpgrade, 10)
+	out = limitYieldNextKindTotal(out, yieldQueueKindChainConversion, 8)
 	out = limitYieldNextKindTotal(out, yieldQueueKindStaleStage, 10)
 	// Keep advisory capability work visible, but never let later actionability or
 	// service-rotation passes restore it ahead of concrete executable hunt work.
@@ -19412,6 +19430,8 @@ func yieldNextOutputConversionFrontCandidate(item yieldNextItem) bool {
 		return yieldNextPackageUpgradeOutputConversionCandidate(item)
 	case yieldQueueKindImpactUpgrade, yieldQueueKindTargetFlagUpgrade:
 		return true
+	case yieldQueueKindChainConversion:
+		return item.Priority >= 100 && item.RewardCeilingUSD >= 100000
 	case yieldQueueKindConversionPressure:
 		// The finishing lane (a reached primitive driven to a distinct-victim artifact) reuses the
 		// conversion-pressure kind but sits at priority ~85, so the >= 100 gate below excluded it from
@@ -19496,7 +19516,7 @@ func yieldNextStaticBreadthCompetitor(item yieldNextItem) bool {
 	}
 	switch item.Kind {
 	case yieldQueueKindVariantMap, yieldQueueKindVariantMutation, yieldQueueKindVariantTriage, yieldQueueKindVariantDiff, yieldQueueKindVariantNeedsDiff, yieldQueueKindVariantMissReview,
-		yieldQueueKindChainUpgrade, yieldQueueKindChainLaneCluster, yieldQueueKindCombinedVicinity, yieldQueueKindConversionPressure,
+		yieldQueueKindChainUpgrade, yieldQueueKindChainConversion, yieldQueueKindChainLaneCluster, yieldQueueKindCombinedVicinity, yieldQueueKindConversionPressure,
 		yieldQueueKindPackageUpgrade, yieldQueueKindPackageRepair, yieldQueueKindCapabilityOpportunity, yieldQueueKindHighRewardLead,
 		yieldQueueKindHighRewardRetackle, yieldQueueKindZeroClickScout, yieldQueueKindCVEMissReview:
 		return !yieldNextFrontBlockedStatus(item)
@@ -20104,7 +20124,7 @@ func yieldNextRunnableFrontCandidate(item yieldNextItem) bool {
 	switch item.Kind {
 	case yieldQueueKindExplorationRecovery:
 		return yieldNextActionableInterruptCoverageRecovery(item)
-	case yieldQueueKindHighRewardLead, yieldQueueKindChainUpgrade, yieldQueueKindConversionPressure, yieldQueueKindChainLaneCluster, yieldQueueKindCombinedVicinity, yieldQueueKindStaleStage:
+	case yieldQueueKindHighRewardLead, yieldQueueKindChainUpgrade, yieldQueueKindChainConversion, yieldQueueKindConversionPressure, yieldQueueKindChainLaneCluster, yieldQueueKindCombinedVicinity, yieldQueueKindStaleStage:
 		return true
 	case yieldQueueKindPackageUpgrade, yieldQueueKindPackageRepair, yieldQueueKindPackageReady, yieldQueueKindFindingAudit, "crash-corpus-audit", "ignored-audit":
 		return true
@@ -20167,7 +20187,7 @@ func yieldNextHighPayoutFrontCandidate(item yieldNextItem) bool {
 		return item.RewardCeilingUSD >= 500000
 	case yieldQueueKindHighRewardRetackle:
 		return item.RewardCeilingUSD >= 500000
-	case yieldQueueKindChainUpgrade:
+	case yieldQueueKindChainUpgrade, yieldQueueKindChainConversion:
 		return item.RewardCeilingUSD >= 250000
 	case yieldQueueKindVariantDiff, yieldQueueKindVariantMutation:
 		return item.RewardCeilingUSD >= 100000
@@ -20372,7 +20392,7 @@ func yieldNextHardwarePromotionInsertAt(items []yieldNextItem, limit int) int {
 
 func yieldNextProtectsHardwarePromotion(item yieldNextItem) bool {
 	switch item.Kind {
-	case yieldQueueKindChainUpgrade:
+	case yieldQueueKindChainUpgrade, yieldQueueKindChainConversion:
 		return item.Priority >= 100 && item.RewardCeilingUSD >= 250000
 	case yieldQueueKindHighRewardLead:
 		return item.Priority >= 100 && item.RewardCeilingUSD >= 500000
@@ -20546,6 +20566,12 @@ func mergeDuplicateYieldNextItem(existing, duplicate yieldNextItem) yieldNextIte
 	if existing.Kind == yieldQueueKindStaleStage && duplicate.Kind == yieldQueueKindChainUpgrade {
 		return duplicate
 	}
+	// A concrete chain-conversion plan carries the template, oracle and next
+	// experiment; prefer it over generic conversion-pressure/chain-upgrade rows
+	// for the same lead so the conversion work order is not dropped.
+	if duplicate.Kind == yieldQueueKindChainConversion && existing.Kind != yieldQueueKindChainConversion {
+		return duplicate
+	}
 	if existing.Kind != "known-wall" || duplicate.Kind != "known-wall" {
 		return existing
 	}
@@ -20596,7 +20622,7 @@ func yieldNextDedupeKey(item yieldNextItem) string {
 		if item.LeadKey != "" {
 			return "lead:" + item.LeadKey
 		}
-	case yieldQueueKindChainSynthesis, yieldQueueKindChainCompose, yieldQueueKindChainUpgrade, yieldQueueKindChainLaneCluster, yieldQueueKindConversionPressure, yieldQueueKindStaleStage, yieldQueueKindHardwareSynthesis, yieldQueueKindExplorationRecovery, yieldQueueKindHighRewardRecovery, yieldQueueKindHighRewardRetackle, yieldQueueKindFindingAudit:
+	case yieldQueueKindChainSynthesis, yieldQueueKindChainCompose, yieldQueueKindChainUpgrade, yieldQueueKindChainConversion, yieldQueueKindChainLaneCluster, yieldQueueKindConversionPressure, yieldQueueKindStaleStage, yieldQueueKindHardwareSynthesis, yieldQueueKindExplorationRecovery, yieldQueueKindHighRewardRecovery, yieldQueueKindHighRewardRetackle, yieldQueueKindFindingAudit:
 		if item.LeadKey != "" {
 			return "lead:" + item.LeadKey
 		}
