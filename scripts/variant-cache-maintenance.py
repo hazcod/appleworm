@@ -757,7 +757,8 @@ def load_persisted_demand() -> tuple[list[tuple[str, str, str]], dict[str, str]]
     try:
         import sqlite3
 
-        con = sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True, timeout=5)
+        con = sqlite3.connect(str(store), timeout=5)
+        con.execute("PRAGMA query_only=ON")  # WAL db cannot be opened mode=ro
         try:
             pairs = [
                 (str(lead), str(old).strip().upper(), str(new).strip().upper())

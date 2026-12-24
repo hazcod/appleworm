@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import { localLLMChatRaw, localLLMModel, localLLMEnabled, localLLMHealthy } from "./local-llm.mjs";
+import { localLLMChatRaw, localLLMModel, localLLMEnabled, localLLMHealthy, localLLMServedModel } from "./local-llm.mjs";
 import { hunterSourceWriteGate } from "./hunter-source-sandbox.mjs";
 import { appendJsonlLockedSync } from "./locked-file.mjs";
 import {
@@ -611,14 +611,25 @@ async function runMLXChat(messages) {
   return out;
 }
 
-// ---- Dual-LLM adversarial checker (DeepSeek on a separate oMLX port) --------------------------
-// After a cycle ends in done/escalate, a DIFFERENT model (maker/checker separation) reviews GLM's
+// ---- Adversarial self-confirm checker (same served DeepSeek via oMLX) --------------------------
+// After a cycle ends in done/escalate, an adversarial pass by the SAME served DeepSeek (frontier-tier self-confirm per CLAUDE.md MLX policy; GLM retired 2026-12-24) reviews the hunter's
 // cited evidence and emits a JSON verdict that populates the correctness fields on the model_outcome
 // row (false_negative / prerequisite_overclaim / impact_overclaim / precision_after_checker + verdict).
 // Text-only, no tools. On any error/parse-fail the fields are left UNSET (missing checker = HOLD).
 const CHECKER_ENABLED = process.env.APPLEWORM_MLX_CHECKER_ENABLED !== "0";
 const CHECKER_URL = (process.env.APPLEWORM_MLX_CHECKER_URL || "http://127.0.0.1:8900/v1").replace(/\/+$/, "");
-const CHECKER_MODEL = process.env.APPLEWORM_MLX_CHECKER_MODEL || "DeepSeek-V4.1-Flash-1214-Abliterated";
+const CHECKER_MODEL_DEFAULT = "DeepSeek-V4.1-Flash-1214-Abliterated"; // last-resort fallback if /models is unreachable
+let CHECKER_MODEL_RESOLVED = "";
+// Resolve the checker model id: explicit env override wins; else DERIVE from the server's /models
+// (a server-side id bump would otherwise 404 the checker -> runChecker ok:false -> checkerFoldVerdict
+// block=false, silently failing the in-cycle fold-gate OPEN); else the pinned default. Cached per run.
+async function resolveCheckerModel() {
+  if (CHECKER_MODEL_RESOLVED) return CHECKER_MODEL_RESOLVED;
+  CHECKER_MODEL_RESOLVED = process.env.APPLEWORM_MLX_CHECKER_MODEL
+    || (await localLLMServedModel(CHECKER_URL))
+    || CHECKER_MODEL_DEFAULT;
+  return CHECKER_MODEL_RESOLVED;
+}
 const CHECKER_TIMEOUT_MS = positiveInt(process.env.APPLEWORM_MLX_CHECKER_TIMEOUT_MS, 240000);
 // DeepSeek is a reasoning model: it emits a long <think> before the JSON verdict. 8192 tokens truncated
 // mid-think on complex findings (observed: 117s/170s runs hitting max_tokens, NOT the 240s timeout) ->
@@ -672,12 +683,13 @@ async function runChecker({ taskClass, outcome, headline, evidence }) {
     `EVIDENCE (the only facts you may use):\n${evidence}\n\nReview per your rubric. Emit the JSON object only.` });
   const ctrl = new AbortController();
   const to = setTimeout(() => ctrl.abort(), CHECKER_TIMEOUT_MS);
+  const checkerModel = await resolveCheckerModel();
   let res;
   try {
     res = await fetch(`${CHECKER_URL}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer local" },
-      body: JSON.stringify({ model: CHECKER_MODEL, messages, temperature: 0.3, top_p: 0.9, max_tokens: CHECKER_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: checkerModel, messages, temperature: 0.3, top_p: 0.9, max_tokens: CHECKER_MAX_TOKENS, stream: false }),
       signal: ctrl.signal,
     });
   } catch (e) {
@@ -1172,7 +1184,7 @@ GATE-0: a finding needs a runtime artifact (crash .ips, FAR, dtrace, FLAG_CAPTUR
             const num = (x) => (typeof x === "number" && isFinite(x) ? x : undefined);
             checkerFields = {
               checker_backend: "deepseek-mlx",
-              checker_model: CHECKER_MODEL,
+              checker_model: CHECKER_MODEL_RESOLVED || CHECKER_MODEL_DEFAULT,
               checker_verdict: typeof v.verdict === "string" ? v.verdict : undefined,
               prerequisites_proven: b(v.prerequisites_proven),
               prerequisite_overclaim: b(v.prerequisite_overclaim),

@@ -342,7 +342,8 @@ def advisory_component_index():
         return {}, 0
     try:
         import sqlite3
-        con = sqlite3.connect("file:%s?mode=ro" % ADVISORY_STORE, uri=True)
+        con = sqlite3.connect(ADVISORY_STORE, timeout=5)
+        con.execute("PRAGMA query_only=ON")  # WAL db cannot be opened mode=ro
         try:
             rows = list(con.execute(
                 "SELECT cve_id, component, advisory_url, release_name, release_date "

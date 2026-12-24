@@ -287,6 +287,37 @@ func privilegedOOBReadPrimitive(rep ips.Report, far string) bool {
 	return validFAR(rep.FAR) || validFAR(far)
 }
 
+// commpageUserMinFAR is MACH_VM_MAX for userspace: a byte-read fault AT or BELOW it is an ordinary
+// out-of-bounds read, while a fault ABOVE it is a read at an attacker-directed out-of-range address --
+// the per-boot _COMM_PAGE_ASB_TARGET the PoC steers the load to for a commpage-user Target Flag.
+const commpageUserMinFAR = 0xfc0000000
+
+// commpageUserReadAddressFlag reports whether a userspace oob-read-dos crash is in fact a commpage-user
+// read-address Target Flag capture: a byte READ (WnR=0) whose fault address is above MACH_VM_MAX, i.e.
+// the PoC drove the load to the per-boot ASB target. ips.Parse types it oob-read-dos, but it is a
+// Gate-0 Target Flag artifact (TL;DR #12 controlled-read primitive), not a recoverable DoS. A read AT
+// or below MACH_VM_MAX is an ordinary OOB read and stays a DoS -- only the above-max address proves the
+// attacker steered the load. Gated on the typed verdict, the read fault-access, and the FAR; it does
+// not look at the victim uid, so the same flag banks from any distinct non-harness victim.
+func commpageUserReadAddressFlag(rep ips.Report, far string) bool {
+	if rep.Verdict != "oob-read-dos" || rep.SelfHarness {
+		return false
+	}
+	if rep.FaultAccess != ips.FaultAccessRead {
+		return false
+	}
+	f := strings.TrimSpace(rep.FAR)
+	if f == "" {
+		f = strings.TrimSpace(far)
+	}
+	f = strings.TrimPrefix(strings.ToLower(f), "0x")
+	v, err := strconv.ParseUint(f, 16, 64)
+	if err != nil {
+		return false
+	}
+	return v > commpageUserMinFAR
+}
+
 // crashIPSNeg reports whether a crash's attached evidence .ips proves the "crash" is NOT a Gate-0
 // controlled-write artifact: either it crashed inside OUR OWN PoC harness (procName is a /private/tmp
 // or workspace binary, not a distinct Apple victim across a boundary — the OE900000000025 failure
@@ -312,6 +343,11 @@ func crashIPSNeg(evidence string) bool {
 		// (targetInvalidEvidenceEvent) does not de-rank the exact surface that just produced a
 		// bankable privileged-victim arbitrary-read artifact. Without this the two layers would
 		// disagree again one level up: the finding banks, then its target is scored invalid.
+		return false
+	}
+	if commpageUserReadAddressFlag(rep, "") {
+		// Same carve-out as crashIPSProves: a commpage-user read-address Target Flag capture is a
+		// Gate-0 artifact, not a recoverable DoS, so the NEG gate must not downgrade it either.
 		return false
 	}
 	switch rep.Verdict {
@@ -376,6 +412,12 @@ func crashIPSProves(evidence, far string) bool {
 	// the structured predicates contradict each other and meant such a finding could never register
 	// an escalation row. See privilegedOOBReadPrimitive for the live case and the typed gating.
 	if privilegedOOBReadPrimitive(rep, far) {
+		return true
+	}
+	// A commpage-user read-address Target Flag capture is a byte READ fault at an attacker-directed
+	// address above MACH_VM_MAX (the per-boot ASB target). ips.Parse calls it oob-read-dos, but it is
+	// a Gate-0 Target Flag artifact, not a recoverable DoS -- admit it before the DoS switch drops it.
+	if commpageUserReadAddressFlag(rep, far) {
 		return true
 	}
 	switch rep.Verdict {

@@ -6,7 +6,8 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"   # node/curl live in brew; ssh non-login PATH omits them
 cd "$(cd "$(dirname "$0")/.." && pwd)"                      # repo root = ~/appleworm
 
-URL="http://127.0.0.1:8900/v1"                             # loopback ONLY — never 0.0.0.0
+_EP="$PWD/scripts/mlx-endpoint.env"; if [ -r "$_EP" ]; then . "$_EP"; fi   # endpoint SSOT (no drift)
+URL="${APPLEWORM_MLX_URL:-http://127.0.0.1:8900/v1}"                             # loopback ONLY — never 0.0.0.0
 
 # Preflight: the peer-managed MLX server must be answering. If it's down (intentionally, until
 # the peer brings it up), abort cleanly — do NOT proceed and do NOT let the runner spawn its own.

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeFileLockedAtomicSync, writeJsonLockedAtomicSync } from "./locked-file.mjs";
 import { readLogTailLines } from "./log-tail.mjs";
 import { collectPipelineMetrics, hardwareGateLabel, hardwareSynthesisPlan, patchBypassHealth, pipelineAlertFeedbackFingerprint, pipelineQueueRowCount, renderPipelineHtml, renderPipelineSlack, variantWorkerProcessLine } from "./pipeline-metrics.mjs";
@@ -694,6 +694,7 @@ function packageStatusFile(dir) {
         owner: String(rec?.owner || "").trim().toLowerCase(),
         next_action: String(rec?.next_action || "").trim(),
         base_package: String(rec?.base_package || "").trim(),
+        ticket: String(rec?.ticket || "").trim(),
         source: PACKAGE_STATUS_JSON_FILE,
       };
     }
@@ -1003,6 +1004,7 @@ function submissionInbox(handoffQueue = [], opts = {}) {
       owner: info.owner || "",
       next_action: info.next_action || "",
       base_package: info.base_package || "",
+      ticket: info.ticket || "",
       source: info.source || PACKAGE_STATUS_FILE,
     });
   }
@@ -1761,6 +1763,42 @@ function packageReadyName(row = {}) {
   return "";
 }
 
+function baseTicketForRow(row = {}) {
+  const base = String(row.base_package || "").trim();
+  if (!base) return "";
+  try {
+    const rec = JSON.parse(fs.readFileSync(path.join(ROOT, base, PACKAGE_STATUS_JSON_FILE), "utf8"));
+    return String(rec?.ticket || "").trim();
+  } catch {}
+  return "";
+}
+
+// packageEvidenceUnreconciledRows returns the typed regate_surfaced.json rows whose banked artifact
+// belongs to this package -- matched by its submissions dir / base_package / name (case-insensitive
+// identity join) against the row's lead and evidence path -- and that FAIL the current gates. A
+// non-empty result means the evidence the package would ship is not reconciled with the live
+// classifier, so the package must NOT be announced READY. Keyed on the STRUCTURED RegateRow records
+// (RegateCrashArtifacts' surfaced output: Action=surface), never on report/note prose. `surfacedRows`
+// is an optional injection seam for tests; production reads the live ledger.
+function packageEvidenceUnreconciledRows(row = {}, surfacedRows = null) {
+  let rows = surfacedRows;
+  if (!Array.isArray(rows)) {
+    let doc = {};
+    try { doc = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "learning", "regate_surfaced.json"), "utf8")); } catch {}
+    rows = Array.isArray(doc?.rows) ? doc.rows : [];
+  }
+  if (!rows.length) return [];
+  const name = packageReadyName(row);
+  const target = String(row.target || row.package_dir || (name ? path.join("submissions", name) : "")).trim();
+  const base = String(row.base_package || "").trim();
+  const ids = [target, base, name].map((s) => String(s || "").trim().toLowerCase()).filter(Boolean);
+  if (!ids.length) return [];
+  return rows.filter((r) => {
+    const where = `${r?.lead || ""}\n${r?.surface || ""}\n${r?.evidence || ""}`.toLowerCase();
+    return ids.some((id) => where.includes(id));
+  });
+}
+
 async function notifyPackageReady(data, args = new Set()) {
   const ready = data?.submissions?.package_ready || [];
   let notified = {};
@@ -1774,16 +1812,47 @@ async function notifyPackageReady(data, args = new Set()) {
     const rec = notified[name] || {};
     const last = Number(rec.last_notified_unix || 0);
     const first = last <= 0;
-    const due = first || now - last >= PACKAGE_READY_REMINDER_SEC;
-    if (!due) continue;
+
+    // STRUCTURAL evidence-reconciliation gate (operator 2026-12-24): never announce a package READY
+    // while a banked artifact for its finding FAILS the current gates (a typed regate_surfaced.json
+    // row). That is exactly the state that shipped a false READY for the StreamingUnzip addendum while
+    // its 27.4 ASB flag capture was (stale-bin) surfaced as oob-read-dos. Post a Slack ERROR instead so
+    // the operator/loop knows to rebuild+regenerate, and suppress the READY card until the re-gate
+    // clears. Throttled on the shared ledger; a status transition (ready<->error) always posts.
+    const unrec = packageEvidenceUnreconciledRows(row);
+    if (unrec.length) {
+      const errFresh = rec.status !== "evidence-unreconciled";
+      if (errFresh || first || now - last >= PACKAGE_READY_REMINDER_SEC) {
+        const r0 = unrec[0];
+        const more = unrec.length > 1 ? ` (+${unrec.length - 1} more)` : "";
+        const text = `:x: *PACKAGE EVIDENCE NOT RECONCILED* — \`${name}\`\nStatus: NOT ready — a banked artifact for this finding fails the CURRENT gates, so the evidence it would ship is unreconciled.\nWhy: ${r0?.reason || "banked artifact fails current gates"} (verdict=\`${r0?.verdict || "?"}\`${r0?.far ? ` far=\`${r0.far}\`` : ""})${more}.\nEvidence: \`${r0?.evidence || r0?.lead || "?"}\`\nFix the evidence FIRST: rebuild bin / re-gate / regenerate the package so the artifact passes the live classifier. No READY card posts until the re-gate clears.`;
+        const result = await postSlack(text, data, new Set([...args, "--force-slack"]));
+        console.error(`[package-ready] ${name}: evidence-unreconciled (${unrec.length}) -> ERROR: ${result}`);
+        if (result === "slack-ok") {
+          notified[name] = { status: "evidence-unreconciled", first_notified_unix: Number(rec.first_notified_unix || now), last_notified_unix: now, reminders: Number(rec.reminders || 0) + (first ? 0 : 1) };
+          changed = true;
+        }
+      }
+      continue;
+    }
+
     const target = String(row.target || row.package_dir || path.join("submissions", name));
-    const defaultNext = `./bin/appleworm-mem package-status -dir ${target} -status sent -note OE...`;
-    const next = row.next_command || (row.kind === QUEUE_KIND.PACKAGE_READY ? defaultNext : row.next || defaultNext);
     const readyStatus = OPERATOR_READY_PACKAGE_STATUSES.has(String(row.status || "")) ? row.status : "submit-ready";
+    const due = first || now - last >= PACKAGE_READY_REMINDER_SEC || rec.status === "evidence-unreconciled";
+    if (!due) continue;
+    const addendumReady = readyStatus === "addendum-ready";
+    const ticket = addendumReady ? (String(row.ticket || "").trim() || baseTicketForRow(row)) : "";
+    const defaultNext = addendumReady && ticket
+      ? `./bin/appleworm-mem package-status -dir ${target} -status sent -note ${ticket}`
+      : `./bin/appleworm-mem package-status -dir ${target} -status sent -note OE...`;
+    const next = row.next_command || (row.kind === QUEUE_KIND.PACKAGE_READY ? defaultNext : row.next || defaultNext);
     const reminder = first ? "" : `\nReminder: still waiting after ${Math.round(PACKAGE_READY_REMINDER_SEC / 3600)}h.`;
     const addendum = row.base_package ? ` (addendum to a report you've already sent)` : "";
     const zipPath = `${target}/${name}_submission.zip`;
-    const text = `:rotating_light: *READY TO SEND* — \`${name}\`${addendum}\nStatus: ready to send to Apple now.\nWhy: it passed every automated check and nothing else is blocking it.\nZIP to upload: \`${zipPath}\`\nNext: upload that ZIP to Apple, then mark it sent → \`${next}\`${reminder}`;
+    const nextLine = addendumReady
+      ? `Next: attach the addendum to the portal reply on the sent ticket${ticket ? ` \`${ticket}\`` : ""} (regenerate the package with the current-build evidence first), then mark it sent → \`${next}\``
+      : `Next: upload that ZIP to Apple, then mark it sent → \`${next}\``;
+    const text = `:rotating_light: *READY TO SEND* — \`${name}\`${addendum}\nStatus: ready to send to Apple now.\nWhy: it passed every automated check and nothing else is blocking it.\nZIP to upload: \`${zipPath}\`\n${nextLine}${reminder}`;
     const result = await postSlack(text, data, new Set([...args, "--force-slack"]));
     console.error(`[package-ready] ${name}: ${result}`);
     if (result === "slack-ok") {
@@ -1874,7 +1943,11 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(e?.stack || e?.message || e);
-  process.exit(1);
-});
+export { packageEvidenceUnreconciledRows };
+
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+  main().catch((e) => {
+    console.error(e?.stack || e?.message || e);
+    process.exit(1);
+  });
+}

@@ -86,6 +86,23 @@ export async function localLLMHealthy() {
   } catch { return false; }
 }
 
+// localLLMServedModel returns the id the server actually serves (data[0].id from /models), or null.
+// Lets callers avoid hardcoding a model id that a server-side id bump would 404 on. Cached per base.
+const _servedModelCache = new Map();
+export async function localLLMServedModel(baseUrl = BASE) {
+  if (!ENABLED) return null;
+  const base = String(baseUrl || BASE).replace(/\/+$/, "");
+  if (_servedModelCache.has(base)) return _servedModelCache.get(base);
+  try {
+    const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const id = (j && j.data && j.data[0] && j.data[0].id) || null;
+    if (id) _servedModelCache.set(base, id);
+    return id;
+  } catch { return null; }
+}
+
 // localLLMChat returns the assistant text, or null on disabled/timeout/error/empty. temperature 0 by
 // default — these are deterministic transforms, not creative generation.
 export async function localLLMChat({ system, user, maxTokens = 512, temperature = 0, profile = "default", model = "" } = {}) {

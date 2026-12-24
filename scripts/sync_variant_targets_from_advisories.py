@@ -49,7 +49,8 @@ def advisory_versions(window_days):
     if not os.path.exists(STORE):
         return []
     import sqlite3
-    con = sqlite3.connect("file:%s?mode=ro" % STORE, uri=True)
+    con = sqlite3.connect(STORE, timeout=5)
+    con.execute("PRAGMA query_only=ON")  # WAL db cannot be opened mode=ro
     try:
         rows = list(con.execute("SELECT title, release_date FROM apple_advisories"))
     finally:

@@ -6,7 +6,8 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
-URL="http://127.0.0.1:8900/v1"   # DeepSeek oMLX (GLM :8899 retired 2026-12-24); keep in step with scripts/appleworm-mlx-only.sh
+_EP="$PWD/scripts/mlx-endpoint.env"; if [ -r "$_EP" ]; then . "$_EP"; fi   # endpoint SSOT (no drift)
+URL="${APPLEWORM_MLX_URL:-http://127.0.0.1:8900/v1}"   # DeepSeek oMLX (GLM :8899 retired 2026-12-24); keep in step with scripts/appleworm-mlx-only.sh
 MODELS_JSON="$(curl -sf -m 5 "$URL/models" 2>/dev/null || true)"
 if [ -z "$MODELS_JSON" ]; then
   echo "[appleworm-mlx-overseer] MLX server not answering on $URL — down (peer-managed). Aborting." >&2

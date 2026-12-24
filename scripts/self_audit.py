@@ -1609,7 +1609,8 @@ def _advisory_freshness_offline(reason):
             "Advisory ingest cannot be verified. Run './bin/appleworm-mem apple-cves sync -product all -since-days %d'." % ADVISORY_FRESHNESS_WINDOW_DAYS
     try:
         import sqlite3
-        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+        con = sqlite3.connect(db, timeout=5)
+        con.execute("PRAGMA query_only=ON")  # WAL db cannot be opened mode=ro
         try:
             dates = [r[0] for r in con.execute("SELECT release_date FROM apple_advisories")]
         finally:
