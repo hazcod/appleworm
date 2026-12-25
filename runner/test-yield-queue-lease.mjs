@@ -4632,7 +4632,7 @@ console.log("run-slot contention lease gate: ok");
   fs.mkdirSync(path.join(root, "data", "learning"), { recursive: true });
   const cacheFile = path.join(root, "data", "learning", "hunter_yield_queue_cache.json");
   const cachedRow = { kind: "variant-triage", lead_key: "cached-runner-row", next_command: "./bin/appleworm-mem workspace -lead cached-runner-row", priority: 182 };
-  const writeCache = (ageMs, head) => fs.writeFileSync(cacheFile, JSON.stringify({ generated_unix_ms: Date.now() - ageMs, head, rows: [cachedRow] }));
+  const writeCache = (ageMs, head, rows = [cachedRow], fetchLimit = 40) => fs.writeFileSync(cacheFile, JSON.stringify({ generated_unix_ms: Date.now() - ageMs, head, fetch_limit: fetchLimit, rows }));
   const run = () => {
     const calls = [];
     function execText(bin, args) {
@@ -4664,6 +4664,94 @@ console.log("run-slot contention lease gate: ok");
   r = run();
   assert.equal(r.live, true, "runner cache from a source-drifted head must not be trusted");
   assert.equal(r.rows[0]?.lead_key, "live-row");
+}
+
+{
+  // Regression: capped-work previews call yieldQueueRows(3), which used to
+  // write a 3-row snapshot into the shared runner cache. The 8-row hunt path
+  // then treated that fresh cache as complete and starved rows 4-8 (including
+  // chain-conversion rows). Small callers must fetch/write the full cache
+  // capacity, and a legacy narrow cache must be treated as underfilled.
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || "/tmp"), "appleworm-runner-yq-capacity-"));
+  fs.mkdirSync(path.join(root, "data", "learning"), { recursive: true });
+  const cacheFile = path.join(root, "data", "learning", "hunter_yield_queue_cache.json");
+  const wideRows = Array.from({ length: 40 }, (_, i) => ({
+    kind: i < 4 ? "chain-conversion" : "variant-triage",
+    lead_key: "wide-" + (i + 1),
+    next_command: "./bin/appleworm-mem workspace -lead wide-" + (i + 1),
+    priority: 200 - i,
+  }));
+  const run = (requested) => {
+    const calls = [];
+    function execText(bin, args) {
+      calls.push([bin, ...args].join(" "));
+      if (bin === "git" && args.includes("rev-parse")) return "current-head\n";
+      if (bin === "git") throw new Error("source changed");
+      if (args[0] === "yield-plan") return JSON.stringify(wideRows);
+      return "";
+    }
+    const fn = new Function("execText", "MEM", "MEM_CMD_TIMEOUT_MS", "fs", "path", "ROOT", "positiveInt",
+      `${source.slice(start, end)}\nreturn yieldQueueRows(${requested});`);
+    const rows = fn(execText, "appleworm-mem", 30000, fs, path, root, (_v, f) => f);
+    return { rows, calls };
+  };
+
+  // Legacy 3-row cache (no fetch_limit) must not satisfy an 8-row hunt request.
+  fs.writeFileSync(cacheFile, JSON.stringify({
+    generated_unix_ms: Date.now() - 60 * 1000,
+    head: "current-head",
+    rows: wideRows.slice(0, 3),
+  }));
+  let r = run(8);
+  assert.equal(r.rows.length, 8, "an 8-row hunt request must not be starved by a legacy 3-row cache");
+  assert.equal(r.rows[3]?.kind, "chain-conversion", "rows 4-8 (including chain-conversion) must be served");
+  assert.deepEqual(r.calls.find((c) => c.includes("yield-plan next")).split(" ").slice(0, 5),
+    ["appleworm-mem", "yield-plan", "next", "-n", "40"], "small callers must fetch the full cache capacity");
+  let rewritten = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  assert.equal(rewritten.rows.length, 40, "a small caller must write the full cache capacity");
+  assert.equal(rewritten.fetch_limit, 40, "cache snapshot must record the fetch width");
+
+  // A 3-row preview request must return 3 rows but still write the full snapshot.
+  fs.writeFileSync(cacheFile, JSON.stringify({
+    generated_unix_ms: Date.now() - 2 * 60 * 60 * 1000,
+    head: "current-head",
+    fetch_limit: 40,
+    rows: wideRows.slice(0, 3),
+  }));
+  r = run(3);
+  assert.equal(r.rows.length, 3, "a preview request must still return only the requested rows");
+  assert.deepEqual(r.calls.find((c) => c.includes("yield-plan next")).split(" ").slice(0, 5),
+    ["appleworm-mem", "yield-plan", "next", "-n", "40"], "a preview refresh must fetch the full cache capacity");
+  rewritten = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  assert.equal(rewritten.rows.length, 40, "a preview refresh must not shrink the shared cache to 3 rows");
+  assert.equal(rewritten.fetch_limit, 40);
+
+  // Async refresh triggered by a 3-row preview must also spawn the full capacity.
+  const spawned = [];
+  function spawnMock(bin, args) {
+    spawned.push([bin, ...args]);
+    let dataHandler = null;
+    return {
+      stdout: { on: (_ev, fn) => { dataHandler = fn; } },
+      on: (ev, fn) => {
+        if (ev === "close") {
+          dataHandler?.(Buffer.from(JSON.stringify(wideRows)));
+          fn(0, null);
+        }
+      },
+      kill: () => {},
+    };
+  }
+  const asyncFn = new Function("execText", "MEM", "MEM_CMD_TIMEOUT_MS", "fs", "path", "ROOT", "positiveInt", "spawn",
+    `${source.slice(start, end)}\nreturn hunterYieldQueueRefreshAsync(3, Infinity);`);
+  const started = asyncFn((bin, args) => (bin === "git" && args.includes("rev-parse") ? "current-head\n" : ""),
+    "appleworm-mem", 30000, fs, path, root, (_v, f) => f, spawnMock);
+  assert.equal(started, true, "async refresh must start when no refresh is in flight");
+  assert.deepEqual(spawned[0].slice(0, 5), ["appleworm-mem", "yield-plan", "next", "-n", "40"],
+    "async refresh for a 3-row preview must fetch the full cache capacity");
+  rewritten = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  assert.equal(rewritten.rows.length, 40, "async refresh must write the full cache capacity");
+  assert.equal(rewritten.fetch_limit, 40);
 }
 
 console.log("nested-sandbox seat lease gate: ok");

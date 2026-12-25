@@ -1241,7 +1241,24 @@ function yieldQueueRows(n = 8, opts = {}) {
   // Rows from this cache still pass the live lease/feedback/cooldown filters in the
   // pickers, so staleness only affects ordering, never admission.
   const runnerCache = hunterYieldQueueCacheRead(opts);
-  const runnerCacheMinRows = requested > 8 ? Math.min(requested, limit) : 1;
+  // The runner cache is shared by every caller (capped-work previews ask for 3,
+  // hunt cycles ask for 8, starved pickers ask for up to 40). A preview-sized
+  // cache write (3 rows) used to look "fresh" to the 8-row hunt path and starve
+  // the scheduler of rows 4-8 (including chain-conversion rows). Require the
+  // cache to satisfy the caller's request, and always fetch/write the full
+  // cache capacity so a small preview never shrinks the shared snapshot.
+  // The runner cache is shared by every caller (capped-work previews ask for 3,
+  // hunt cycles ask for 8, starved pickers ask for up to 40). A preview-sized
+  // cache write (3 rows) used to look "fresh" to the 8-row hunt path and starve
+  // the scheduler of rows 4-8 (including chain-conversion rows). A cache fetched
+  // at least as wide as the caller's request is complete even when the queue is
+  // genuinely short; a legacy/narrow cache must satisfy the request or refresh.
+  const runnerCacheMinRows = runnerCache.fetchLimit >= requested ? 1 : Math.min(requested, limit);
+  // Small callers (capped-work previews ask for 3, hunt cycles ask for 8) share
+  // the runner cache with wider selectors; fetch the full cache capacity so a
+  // preview-sized write never shrinks the shared snapshot. Wide selectors keep
+  // their requested bound so the fetch contract stays bounded.
+  const cacheFetchLimit = requested <= 8 ? Math.max(limit, hunterYieldQueueCacheCapacity()) : limit;
   if (runnerCache.fresh && runnerCache.rows.length >= runnerCacheMinRows) {
     hunterYieldQueueRefreshAsync(limit, runnerCache.ageMs);
     return runnerCache.rows.slice(0, requested);
@@ -1254,11 +1271,11 @@ function yieldQueueRows(n = 8, opts = {}) {
     return cachedYieldQueueRows(requested, opts);
   }
   try {
-    const out = execText(MEM, ["yield-plan", "next", "-n", String(limit), "-json", "-autonomous"], MEM_CMD_TIMEOUT_MS).trim();
+    const out = execText(MEM, ["yield-plan", "next", "-n", String(cacheFetchLimit), "-json", "-autonomous"], MEM_CMD_TIMEOUT_MS).trim();
     const rows = out ? JSON.parse(out) : [];
     if (Array.isArray(rows) && rows.length) {
-      hunterYieldQueueCacheWrite(rows);
-      return yieldQueueStampGeneratedRows(rows, Date.now());
+      hunterYieldQueueCacheWrite(rows, "", cacheFetchLimit);
+      return yieldQueueStampGeneratedRows(rows, Date.now()).slice(0, requested);
     }
   } catch (e) {
     console.log(`[yield-queue] live producer failed (${String(e?.code || e?.signal || e?.message || e).slice(0, 80)}) after timeout_ms=${MEM_CMD_TIMEOUT_MS}; runner_cache=${runnerCache.reason}; starting async refresh`);
@@ -1278,7 +1295,7 @@ function hunterYieldQueueCacheMaxAgeMs() {
 }
 
 function hunterYieldQueueCacheRead(opts = {}) {
-  const miss = (reason) => ({ fresh: false, rows: [], ageMs: Infinity, reason });
+  const miss = (reason) => ({ fresh: false, rows: [], ageMs: Infinity, reason, fetchLimit: 0 });
   try {
     const file = hunterYieldQueueCachePath();
     if (!file || typeof fs === "undefined" || !fs.existsSync(file)) return miss("absent");
@@ -1291,17 +1308,17 @@ function hunterYieldQueueCacheRead(opts = {}) {
     const snapHead = String(snap.head || "");
     if (!snapHead || !currentHead) return miss("head-unknown");
     if (snapHead !== currentHead && !yieldQueueCacheSourceUnchanged(snapHead, currentHead)) return miss("source-drift");
-    return { fresh: true, rows: yieldQueueStampGeneratedRows(rows, Number(snap.generated_unix_ms || 0)), ageMs, reason: "fresh" };
+    return { fresh: true, rows: yieldQueueStampGeneratedRows(rows, Number(snap.generated_unix_ms || 0)), ageMs, reason: "fresh", fetchLimit: Number(snap.fetch_limit || 0) };
   } catch (e) {
     return miss(`unreadable ${String(e?.message || e).slice(0, 60)}`);
   }
 }
 
-function hunterYieldQueueCacheWrite(rows, head = "") {
+function hunterYieldQueueCacheWrite(rows, head = "", fetchLimit = 0) {
   try {
     const file = hunterYieldQueueCachePath();
     if (!file || !Array.isArray(rows) || !rows.length) return false;
-    const snap = { generated_unix_ms: Date.now(), head: head || yieldQueueCacheHead(), rows };
+    const snap = { generated_unix_ms: Date.now(), head: head || yieldQueueCacheHead(), fetch_limit: fetchLimit, rows };
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(snap));
     fs.renameSync(tmp, file);
@@ -1328,9 +1345,13 @@ function hunterYieldQueueRefreshAsync(limit = 8, cacheAgeMs = Infinity) {
   const head = yieldQueueCacheHead();
   const startedMs = Date.now();
   hunterYieldQueueRefreshStartedMs = startedMs;
+  // The async refresh writes the shared runner cache, so small preview requests
+  // (capped-work asks for 3) must fetch the full cache capacity rather than
+  // overwrite the snapshot with 3 rows.
+  const fetchLimit = limit <= 8 ? Math.max(limit, hunterYieldQueueCacheCapacity()) : limit;
   let child;
   try {
-    child = spawn(MEM, ["yield-plan", "next", "-n", String(limit), "-json", "-autonomous"], { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] });
+    child = spawn(MEM, ["yield-plan", "next", "-n", String(fetchLimit), "-json", "-autonomous"], { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] });
   } catch (e) {
     console.log(`[yield-queue] async refresh spawn failed: ${String(e?.message || e).slice(0, 120)}`);
     return false;
@@ -1346,7 +1367,7 @@ function hunterYieldQueueRefreshAsync(limit = 8, cacheAgeMs = Infinity) {
     const tookMs = Date.now() - startedMs;
     let rows = [];
     try { rows = JSON.parse(Buffer.concat(chunks).toString("utf8").trim() || "[]"); } catch {}
-    const wrote = code === 0 && Array.isArray(rows) && rows.length && hunterYieldQueueCacheWrite(rows, head);
+    const wrote = code === 0 && Array.isArray(rows) && rows.length && hunterYieldQueueCacheWrite(rows, head, fetchLimit);
     console.log(`[yield-queue] async refresh done rc=${code}${signal ? ` signal=${signal}` : ""} took_ms=${tookMs} rows=${Array.isArray(rows) ? rows.length : 0} cached=${wrote ? 1 : 0}`);
   });
   return true;
@@ -1372,9 +1393,13 @@ function hunterQueueKindSet(name = "") {
   }
 }
 
+function hunterYieldQueueCacheCapacity() {
+  return Math.max(8, Math.floor(finiteQueueNumber(process.env.APPLEWORM_HUNTER_YIELD_FETCH_MAX_N, 40)));
+}
+
 function hunterYieldQueueFetchLimit(n = 8) {
   const requested = Math.floor(finiteQueueNumber(n, 8));
-  const cap = Math.max(8, Math.floor(finiteQueueNumber(process.env.APPLEWORM_HUNTER_YIELD_FETCH_MAX_N, 40)));
+  const cap = hunterYieldQueueCacheCapacity();
   return Math.max(1, Math.min(requested, cap));
 }
 
