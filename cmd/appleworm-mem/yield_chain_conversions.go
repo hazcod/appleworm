@@ -50,7 +50,7 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 			continue
 		}
 		seen[id] = true
-		attempts := chainComposeAttempts(p.LeadKey, records)
+		attempts := chainConversionAttempts(p, records)
 		if attempts >= chainConversionMaxAttempts {
 			continue
 		}
@@ -65,15 +65,9 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 			e = escs[learning.EscalationQueueKey(p.LeadKey)]
 		}
 		ceiling := chainConversionRewardCeiling(p, e)
-		// Carry the escalation's typed impact class onto the conversion row so the reserved
-		// critical-impact lane can see it even when the escalation is lifecycle-ineligible
-		// (e.g. a suppressed package or an operator-wait hold). annotateYieldImpactClass
-		// only raises the class, so a stamped critical class survives the pipeline.
-		var impact string
-		if e.LeadKey != "" {
-			if class := learning.EscalationImpactClass(e); class.Critical() {
-				impact = string(class)
-			}
+		impact := ""
+		if class := learning.EscalationImpactClass(e); class.Critical() {
+			impact = string(class)
 		}
 		skill := "appleworm-exploit-pattern-templates"
 		if p.Position == learning.PositionKernel {
@@ -99,10 +93,10 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 			Priority:         priority,
 			LeadKey:          p.LeadKey,
 			Stage:            "chain-conversion",
-			ImpactClass:      impact,
 			RewardCeilingUSD: ceiling,
 			Skill:            skill,
 			ExpectedValue:    p.EVGain,
+			ImpactClass:      impact,
 			NextCommand:      nextCommand,
 			Why:              why,
 			RequiredArtifact: required,
@@ -120,6 +114,30 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 		})
 	}
 	return items
+}
+
+// chainConversionAttempts counts feedback records that actually worked this conversion lane: the
+// generic chain-conversion lane or the plan's own template lane. General hunt feedback on the lead
+// (verify/static-audit rows recorded without a conversion lane) must not decay or cap the conversion
+// row, or a lead with a long hunt history silently disappears from the conversion queue.
+func chainConversionAttempts(p learning.ChainConversionPlan, records []learning.FeedbackRecord) int {
+	actions, observations := 0, 0
+	for _, r := range records {
+		if !strings.EqualFold(strings.TrimSpace(r.Lead), p.LeadKey) {
+			continue
+		}
+		lane := strings.TrimSpace(r.Lane)
+		if lane != yieldQueueKindChainConversion && !strings.EqualFold(lane, strings.TrimSpace(p.TemplateID)) {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(r.Kind)) {
+		case "action":
+			actions++
+		case "observation":
+			observations++
+		}
+	}
+	return max(actions, observations)
 }
 
 // chainConversionRewardCeiling prices the conversion's target rung at the lead's typed impact

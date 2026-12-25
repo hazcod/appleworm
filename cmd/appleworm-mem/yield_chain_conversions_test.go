@@ -88,7 +88,7 @@ func TestChainConversionItemsDecayAndAttemptCap(t *testing.T) {
 	rec := func(n int) []learning.FeedbackRecord {
 		var r []learning.FeedbackRecord
 		for i := 0; i < n; i++ {
-			r = append(r, learning.FeedbackRecord{Kind: "action", Lead: "lead-a"})
+			r = append(r, learning.FeedbackRecord{Kind: "action", Lead: "lead-a", Lane: yieldQueueKindChainConversion})
 		}
 		return r
 	}
@@ -97,6 +97,19 @@ func TestChainConversionItemsDecayAndAttemptCap(t *testing.T) {
 	}
 	if got := chainConversionItems([]learning.ChainConversionPlan{plan}, escs, rec(chainConversionMaxAttempts)); len(got) != 0 {
 		t.Fatalf("attempt cap reached: conversion must stop being offered: %+v", got)
+	}
+	// General hunt feedback on the lead (no conversion lane) must not decay or cap the conversion row.
+	general := make([]learning.FeedbackRecord, 0, chainConversionMaxAttempts+2)
+	for i := 0; i < chainConversionMaxAttempts+2; i++ {
+		general = append(general, learning.FeedbackRecord{Kind: "action", Lead: "lead-a", Lane: "kernel-oob-read"})
+	}
+	if got := chainConversionItems([]learning.ChainConversionPlan{plan}, escs, general); len(got) != 1 || got[0].Priority != base {
+		t.Fatalf("unrelated-lane feedback must not decay or cap the conversion row: %+v", got)
+	}
+	// The plan's own template lane counts as a conversion attempt.
+	template := []learning.FeedbackRecord{{Kind: "action", Lead: "lead-a", Lane: plan.TemplateID}}
+	if got := chainConversionItems([]learning.ChainConversionPlan{plan}, escs, template); len(got) != 1 || got[0].Priority != base-chainConversionDecay {
+		t.Fatalf("template-lane feedback must decay priority by %d: %+v", chainConversionDecay, got)
 	}
 }
 
