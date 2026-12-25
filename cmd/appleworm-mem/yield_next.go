@@ -414,15 +414,16 @@ type appleCVEVariantMutationIntent struct {
 }
 
 type yieldConversionContract struct {
-	ChangedLeaf    string `json:"changed_leaf,omitempty"`
-	PatternKind    string `json:"pattern_kind,omitempty"`
-	TrustedField   string `json:"trusted_field,omitempty"`
-	VariantScope   string `json:"variant_scope,omitempty"`
-	Consumer       string `json:"consumer,omitempty"`
-	InputShape     string `json:"input_shape,omitempty"`
-	TriggerCommand string `json:"trigger_command,omitempty"`
-	Observer       string `json:"observer,omitempty"`
-	RejectIf       string `json:"reject_if,omitempty"`
+	ChangedLeaf     string   `json:"changed_leaf,omitempty"`
+	PatternKind     string   `json:"pattern_kind,omitempty"`
+	TrustedField    string   `json:"trusted_field,omitempty"`
+	VariantScope    string   `json:"variant_scope,omitempty"`
+	Consumer        string   `json:"consumer,omitempty"`
+	InputShape      string   `json:"input_shape,omitempty"`
+	TriggerCommand  string   `json:"trigger_command,omitempty"`
+	Observer        string   `json:"observer,omitempty"`
+	RejectIf        string   `json:"reject_if,omitempty"`
+	ConversionSteps []string `json:"conversion_steps,omitempty"`
 }
 
 type yieldOracleContract struct {

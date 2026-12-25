@@ -52,6 +52,11 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 	// prerequisite (e.g. nfsv4-1 prerequisite-missing) must carry blocked= so the hunter skips it and the
 	// yield queue does not emit a row the autonomous lease-block filter then drops.
 	applyChainConversionBlocks(plans, normBlocks)
+	// A closed current-build lead dossier is refused by `lease` (LeadDossierBudgetBlocked) even when
+	// the escalation row is still open. Stamp that same blocker onto the plan so the hunter's
+	// "first plan without blocked=" pick is actually leaseable instead of pivoting after a blocked
+	// lease (MLX conversion cycles repeatedly leased closed cd9660 dossiers and got blocked).
+	applyChainConversionDossierBlocks(plans)
 	plans = learning.AnnotateConversionPlansWithLeads(plans, escs)
 	// Attach missing-transition demand: a lead whose Requires -> Grants fills a high-EV ChainGap is
 	// high-leverage even when its own EVGain is modest. Rank by EVGain + GapEV so gap-filling leads
@@ -140,6 +145,21 @@ func applyChainConversionBlocks(plans []learning.ChainConversionPlan, blocks map
 	}
 }
 
+// applyChainConversionDossierBlocks stamps the closed-current-build dossier blocker onto plans whose
+// lead dossier suppresses leasing. `lease` refuses such a lead via LeadDossierBudgetBlocked even
+// when the escalation row is still open, so the conversion queue must carry the same blocked= token
+// or hunters pick a plan they cannot lease and pivot away from the conversion lane.
+func applyChainConversionDossierBlocks(plans []learning.ChainConversionPlan) {
+	for i := range plans {
+		if plans[i].BlockedBy != "" {
+			continue
+		}
+		if block, ok := learning.LeadDossierBudgetBlocked(plans[i].LeadKey, "", "", ""); ok {
+			plans[i].BlockedBy = block.Reason
+		}
+	}
+}
+
 func cmdChainConversions(args []string) {
 	fs := flag.NewFlagSet("chain conversions", flag.ExitOnError)
 	jsonOut := fs.Bool("json", false, "emit the conversion work queue as JSON")
@@ -169,6 +189,12 @@ func cmdChainConversions(args []string) {
 			}
 			if p.LeadNextMutation != "" {
 				blocked += " | lead-next=" + oneLineTruncHeadTail(p.LeadNextMutation, 320, 140)
+			}
+			if len(p.ConversionSteps) > 0 {
+				blocked += " | steps=" + oneLineTruncHeadTail(strings.Join(p.ConversionSteps, "; "), 260, 120)
+			}
+			if len(p.RequiredArtifacts) > 0 {
+				blocked += " | required=" + oneLineTruncHeadTail(strings.Join(p.RequiredArtifacts, "; "), 180, 80)
 			}
 			if p.LeadStatus != "" && p.LeadStatus != "open" {
 				blocked += " | lead-status=" + p.LeadStatus

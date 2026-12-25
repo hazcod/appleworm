@@ -70,6 +70,53 @@ func TestChainConversionReportFromEscalations(t *testing.T) {
 	}
 }
 
+func TestChainConversionDossierBlocksMatchLeaseGate(t *testing.T) {
+	old := learning.DataRoot()
+	dir := t.TempDir()
+	learning.SetDataRoot(filepath.Join(dir, "data", "learning"))
+	t.Cleanup(func() { learning.SetDataRoot(old) })
+	leadRoot := filepath.Join(dir, "data", "work", "leads")
+	now := int64(1798192000)
+	writeManifest := func(key string, m learning.LeadWorkspaceManifest) {
+		d := filepath.Join(leadRoot, key)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(m)
+		if err := os.WriteFile(filepath.Join(d, "manifest.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeManifest("closed-lead", learning.LeadWorkspaceManifest{
+		Version: 1, LeadKey: "closed-lead", Status: "closed",
+		CloseReason: "CONVERSION-ARM HARD WALL (register-control -> pc-control @ kernel)",
+		UpdatedUnix: now, ClosedUnix: now, AttemptCount: 15,
+	})
+	writeManifest("open-lead", learning.LeadWorkspaceManifest{
+		Version: 1, LeadKey: "open-lead", Status: "open",
+		UpdatedUnix: now, AttemptCount: 3,
+	})
+	plans := []learning.ChainConversionPlan{
+		{LeadKey: "closed-lead"},
+		{LeadKey: "open-lead"},
+		{LeadKey: "missing-lead"},
+		{LeadKey: "closed-lead", BlockedBy: "already-blocked"},
+	}
+	applyChainConversionDossierBlocks(plans)
+	if plans[0].BlockedBy == "" {
+		t.Fatalf("closed current-build dossier must carry blocked= so the hunter skips a lease it cannot claim")
+	}
+	if plans[1].BlockedBy != "" {
+		t.Fatalf("open dossier must stay leaseable, got blocked=%q", plans[1].BlockedBy)
+	}
+	if plans[2].BlockedBy != "" {
+		t.Fatalf("missing dossier must stay leaseable, got blocked=%q", plans[2].BlockedBy)
+	}
+	if plans[3].BlockedBy != "already-blocked" {
+		t.Fatalf("existing block reason must be preserved, got %q", plans[3].BlockedBy)
+	}
+}
+
 func TestChainConversionBlocksApplyToGapFillPlans(t *testing.T) {
 	// EscalationHardLeaseBlocks keys rows by trimYieldPrefix(LeadKey); the plan lookup uses the
 	// lead routing identity. Normalisation must bridge yield: prefixes, case, and finding-signature

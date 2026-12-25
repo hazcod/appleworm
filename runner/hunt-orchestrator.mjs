@@ -6681,6 +6681,9 @@ function yieldConversionContractText(contract) {
     contract.trigger_command ? `trigger_command: ${contract.trigger_command}` : "",
     contract.observer ? `observer: ${contract.observer}` : "",
     contract.reject_if ? `reject_if: ${contract.reject_if}` : "",
+    Array.isArray(contract.conversion_steps) && contract.conversion_steps.length
+      ? `conversion_steps: ${contract.conversion_steps.join("; ")}`
+      : "",
   ].filter(Boolean).join("\n");
   return clipText(parts, 2200);
 }

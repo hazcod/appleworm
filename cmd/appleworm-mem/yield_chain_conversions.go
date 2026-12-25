@@ -102,14 +102,15 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 			RequiredArtifact: required,
 			RejectIf:         "same low-tier artifact packaged without the printed conversion step; conversion artifact not captured in a distinct victim",
 			ConversionContract: &yieldConversionContract{
-				ChangedLeaf:    p.LeadKey,
-				PatternKind:    p.TemplateID,
-				TrustedField:   p.From,
-				Consumer:       string(p.Position),
-				InputShape:     p.To,
-				TriggerCommand: p.NextExperiment,
-				Observer:       p.Oracle,
-				RejectIf:       "conversion artifact not captured in a distinct victim; same low-tier artifact packaged without the printed conversion step",
+				ChangedLeaf:     p.LeadKey,
+				PatternKind:     p.TemplateID,
+				TrustedField:    p.From,
+				Consumer:        string(p.Position),
+				InputShape:      p.To,
+				TriggerCommand:  p.NextExperiment,
+				Observer:        p.Oracle,
+				RejectIf:        "conversion artifact not captured in a distinct victim; same low-tier artifact packaged without the printed conversion step",
+				ConversionSteps: p.ConversionSteps,
 			},
 		})
 	}
