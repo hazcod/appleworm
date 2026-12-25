@@ -4758,6 +4758,31 @@ console.log("run-slot contention lease gate: ok");
   assert.equal(rewritten.fetch_limit, 40);
 }
 
+{
+  // A stale runner cache (same head, age > max) is last-known-good scheduling input:
+  // when the live producer times out and the pipeline snapshot is absent/stale, the
+  // pickers must still receive rows instead of an empty queue.
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || "/tmp"), "appleworm-runner-yq-stale-fallback-"));
+  fs.mkdirSync(path.join(root, "data", "learning"), { recursive: true });
+  const cacheFile = path.join(root, "data", "learning", "hunter_yield_queue_cache.json");
+  fs.writeFileSync(cacheFile, JSON.stringify({
+    generated_unix_ms: Date.now() - 2 * 60 * 60 * 1000,
+    head: "current-head",
+    fetch_limit: 40,
+    rows: [{ kind: "chain-conversion", lead_key: "stale-runner-row", next_command: "./bin/appleworm-mem workspace -lead stale-runner-row", priority: 200 }],
+  }));
+  function execText(bin, args) {
+    if (bin === "git" && args.includes("rev-parse")) return "current-head\n";
+    if (bin === "git") throw new Error("source changed");
+    throw new Error("live yield queue timed out");
+  }
+  const fn = new Function("execText", "MEM", "MEM_CMD_TIMEOUT_MS", "fs", "path", "ROOT", "positiveInt",
+    `${source.slice(start, end)}\nreturn yieldQueueRows(8);`);
+  const rows = fn(execText, "appleworm-mem", 30000, fs, path, root, (_v, f) => f);
+  assert.equal(rows[0]?.lead_key, "stale-runner-row", "a stale runner cache must be the last-known-good fallback when the live producer and pipeline snapshot fail");
+  assert.equal(rows[0]?.kind, "chain-conversion", "chain-conversion rows must survive the stale fallback");
+}
+
 console.log("nested-sandbox seat lease gate: ok");
 
 {

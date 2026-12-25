@@ -1241,6 +1241,14 @@ function yieldQueueRows(n = 8, opts = {}) {
   // Rows from this cache still pass the live lease/feedback/cooldown filters in the
   // pickers, so staleness only affects ordering, never admission.
   const runnerCache = hunterYieldQueueCacheRead(opts);
+  // `yield-plan next` routinely runs 60-130s under load, longer than the generic
+  // MEM_CMD_TIMEOUT_MS (45s). Use a dedicated deadline so a cache miss does not
+  // turn into an empty queue (ETIMEDOUT) while the producer is still working.
+  const syncTimeoutMs = (() => {
+    const raw = Number(typeof process !== "undefined" ? process.env.APPLEWORM_YIELD_PLAN_SYNC_TIMEOUT_MS : NaN);
+    const base = Number.isFinite(MEM_CMD_TIMEOUT_MS) ? MEM_CMD_TIMEOUT_MS : 45000;
+    return Number.isFinite(raw) && raw > 0 ? raw : Math.max(base, 180000);
+  })();
   // The runner cache is shared by every caller (capped-work previews ask for 3,
   // hunt cycles ask for 8, starved pickers ask for up to 40). A preview-sized
   // cache write (3 rows) used to look "fresh" to the 8-row hunt path and starve
@@ -1264,10 +1272,16 @@ function yieldQueueRows(n = 8, opts = {}) {
   }
   if (hunterYieldQueueRefreshInFlight()) {
     console.log(`[yield-queue] live producer refresh in flight; using pipeline snapshot fallback (runner_cache=${runnerCache.reason})`);
-    return cachedYieldQueueRows(requested, opts);
+    const pipelineRows = cachedYieldQueueRows(requested, opts);
+    if (pipelineRows.length) return pipelineRows;
+    if (runnerCache.rows.length && (runnerCache.reason === "fresh" || String(runnerCache.reason || "").startsWith("stale"))) {
+      console.log(`[yield-queue] pipeline snapshot empty; using runner cache rows=${runnerCache.rows.length} reason=${runnerCache.reason}`);
+      return runnerCache.rows.slice(0, requested);
+    }
+    return pipelineRows;
   }
   try {
-    const out = execText(MEM, ["yield-plan", "next", "-n", String(cacheFetchLimit), "-json", "-autonomous"], MEM_CMD_TIMEOUT_MS).trim();
+    const out = execText(MEM, ["yield-plan", "next", "-n", String(cacheFetchLimit), "-json", "-autonomous"], syncTimeoutMs).trim();
     const rows = out ? JSON.parse(out) : [];
     if (Array.isArray(rows) && rows.length) {
       hunterYieldQueueCacheWrite(rows.slice(0, cacheFetchLimit), "", cacheFetchLimit);
@@ -1275,10 +1289,16 @@ function yieldQueueRows(n = 8, opts = {}) {
       return requested <= 8 ? stamped.slice(0, requested) : stamped;
     }
   } catch (e) {
-    console.log(`[yield-queue] live producer failed (${String(e?.code || e?.signal || e?.message || e).slice(0, 80)}) after timeout_ms=${MEM_CMD_TIMEOUT_MS}; runner_cache=${runnerCache.reason}; starting async refresh`);
+    console.log(`[yield-queue] live producer failed (${String(e?.code || e?.signal || e?.message || e).slice(0, 80)}) after timeout_ms=${syncTimeoutMs}; runner_cache=${runnerCache.reason}; starting async refresh`);
   }
   hunterYieldQueueRefreshAsync(limit, Infinity);
-  return cachedYieldQueueRows(requested, opts);
+  const pipelineRows = cachedYieldQueueRows(requested, opts);
+  if (pipelineRows.length) return pipelineRows;
+  if (runnerCache.rows.length && (runnerCache.reason === "fresh" || String(runnerCache.reason || "").startsWith("stale"))) {
+    console.log(`[yield-queue] pipeline snapshot empty after live failure; using runner cache rows=${runnerCache.rows.length} reason=${runnerCache.reason}`);
+    return runnerCache.rows.slice(0, requested);
+  }
+  return pipelineRows;
 }
 
 function hunterYieldQueueCachePath() {
@@ -1292,7 +1312,7 @@ function hunterYieldQueueCacheMaxAgeMs() {
 }
 
 function hunterYieldQueueCacheRead(opts = {}) {
-  const miss = (reason) => ({ fresh: false, rows: [], ageMs: Infinity, reason, fetchLimit: 0 });
+  const miss = (reason, rows = []) => ({ fresh: false, rows, ageMs: Infinity, reason, fetchLimit: 0 });
   try {
     const file = hunterYieldQueueCachePath();
     if (!file || typeof fs === "undefined" || !fs.existsSync(file)) return miss("absent");
@@ -1300,11 +1320,11 @@ function hunterYieldQueueCacheRead(opts = {}) {
     const rows = Array.isArray(snap?.rows) ? snap.rows : [];
     if (!rows.length) return miss("empty");
     const ageMs = Date.now() - Number(snap.generated_unix_ms || 0);
-    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > hunterYieldQueueCacheMaxAgeMs()) return miss(`stale age_ms=${Number.isFinite(ageMs) ? ageMs : "NaN"}`);
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > hunterYieldQueueCacheMaxAgeMs()) return miss(`stale age_ms=${Number.isFinite(ageMs) ? ageMs : "NaN"}`, rows);
     const currentHead = yieldQueueCacheHead();
     const snapHead = String(snap.head || "");
-    if (!snapHead || !currentHead) return miss("head-unknown");
-    if (snapHead !== currentHead && !yieldQueueCacheSourceUnchanged(snapHead, currentHead)) return miss("source-drift");
+    if (!snapHead || !currentHead) return miss("head-unknown", rows);
+    if (snapHead !== currentHead && !yieldQueueCacheSourceUnchanged(snapHead, currentHead)) return miss("source-drift", rows);
     return { fresh: true, rows: yieldQueueStampGeneratedRows(rows, Number(snap.generated_unix_ms || 0)), ageMs, reason: "fresh", fetchLimit: Number(snap.fetch_limit || 0) };
   } catch (e) {
     return miss(`unreadable ${String(e?.message || e).slice(0, 60)}`);
@@ -6666,6 +6686,9 @@ function yieldConversionContractText(contract) {
 }
 
 function buildYieldQueuePrompt(item) {
+  const chainConversionsSection = item.surface === "chain-conversion"
+    ? `CHAIN CONVERSIONS — this row is a chain-conversion lane: the chain composer ranks proven links that must move to a higher rung/capability (e.g. register-control -> pc-control/code-exec @ kernel). Run '${MEM} chain conversions -compact -n 12 -lead ${item.lead_key}' and pick the first plan WITHOUT blocked= and WITHOUT busy=true; lease it and drive that conversion in a distinct victim (its lead-next is the concrete experiment). Kernel plans with no blocked= are RUNNABLE via '${MEM} verify-vm -base macos-27.4-26d5036l-sipon ...' (the beta base is present; the doctor Tart VM health FAIL is about host-exact bases, not the beta base). If the top plans are busy=true or blocked=, pivot to the top userland plan with '${MEM} chain conversions -compact -n 12 -position uid501-unsandboxed' (or other-uid-daemon/root/app-sandbox), which can run on-host. The conversion_steps and required_artifacts printed by the chain report are the contract: capture the required artifact in a DISTINCT victim, not the lead's original victim.\n\n`
+    : "";
   return `You are APPLEWORM, autonomous macOS vulnerability researcher. First read ./AGENTS.md (CLAUDE.md auto-loads as project memory — confirm the 'Apple Security Research — Rules of Engagement' rulebook is in your context; if it is NOT, read ./CLAUDE.md before doing anything) and skills/feedback-loop-optimizer/SKILL.md, then read ${item.skill ? `skills/${item.skill}/SKILL.md if present, plus ` : ""}any domain skill required by the target. This is the TOP UNIFIED BOUNTY-YIELD QUEUE item, not generic breadth. Do not brainstorm a lower-priority lead unless this exact command is impossible on this host and you record why.
 
 ${VARIANT_STAGING_CONTRACT}
@@ -6720,7 +6743,7 @@ ${LOOP_ENGINEERING_CONTRACT}
 ${AGENTIC_REVIEW_LANE_CONTRACT}
 ${META_EVOLUTION_OBSERVE_CONTRACT}
 
-Run ONE focused conversion cycle:
+${chainConversionsSection}Run ONE focused conversion cycle:
 - Start with '${MEM} feedback action' for this lead and oracle.
 - Execute or materialize the printed next_command. If it is a harness generator, turn it into an actual stock-target run plan and PoC under ./work/.
 - Produce the required artifact, or record the exact blocker with '${MEM} feedback observation' and '${MEM} observe -outcome hold|rejected|parsed' as appropriate. If a prerequisite is feasible through this host/user/session/device/signing setup, perform it or route an admission-delta action before retry-later; do not call feasible setup a terminal blocker or hard wall. For pre-target retry-later blockers, include structured '-failure-subtype hardware-absent|producer-absent|prerequisite-missing|consumer-absent|session-absent|gui-session|device-absent|companion-absent|signing-profile|external-admission|tart-vm|host-policy' so queue gates use typed fields, not prose. A re-admitted 'gui-session' lead needs '${MEM} verify-vm -profile gui-victim ...' (skills/tart-vm-isolation/SKILL.md) on the retry -- the default headless profile reproduces the identical block.

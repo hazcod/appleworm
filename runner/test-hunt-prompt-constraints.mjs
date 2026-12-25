@@ -203,6 +203,11 @@ assert.doesNotMatch(
   /clipPromptTotal|PROMPT_TOTAL_MAX/,
   "targeted yield prompts must not be shortened by the breadth final cap",
 );
+assert.match(
+  source.slice(yieldPromptStart, yieldPromptEnd),
+  /chain conversions -compact -n 12[\s\S]*verify-vm -base macos-27\.4-26d5036l-sipon/,
+  "chain-conversion yield prompts must carry the chain-conversion runnable-plan contract",
+);
 
 assert.match(basePrompt, /AGENTS\.md/, "base prompt must reference AGENTS.md");
 assert.match(basePrompt, /CLAUDE\.md/, "base prompt must reference CLAUDE.md");
