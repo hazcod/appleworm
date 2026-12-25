@@ -1662,7 +1662,14 @@ function yieldQueueRecentFeedbackBlocksLease(item = {}, leadKey = "") {
     if (yieldQueueFeedbackIntentNotRunnableBlocker(row)) return row;
     if (yieldQueueFeedbackRunSlotContentionBlocker(row)) return row;
     if (yieldQueueFeedbackNestedSandboxSeatBlocker(row)) return row;
-    if (yieldQueueFeedbackTerminalNoProgressBlocker(row)) return row;
+    // Chain-conversion rows are the exploit-development lane that lifts a walled lead into a
+    // higher rung; the Go producer already decays/caps them by conversion-lane attempts
+    // (chainConversionAttempts, max 6) and exempts them from escalation withholds. Treating a
+    // terminal hunt observation as an immediate lease block hid every conversion row whose lead
+    // had a prior wall (all 12 live chain-conversion rows were skipped in hunt.log). Keep the
+    // transient harness blockers above, but let the producer's attempt cap retire the lane.
+    if (yieldQueueFeedbackTerminalNoProgressBlocker(row) &&
+      String(item?.kind || "").trim() !== "chain-conversion") return row;
   }
   return null;
 }

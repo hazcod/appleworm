@@ -4882,3 +4882,71 @@ console.log("nested-sandbox seat lease gate: ok");
   assert.deepEqual(empty.trace, ["escalate-next", "escalate-next:empty"]);
   console.log("escalate-next walks past cooled/non-actionable head leads: ok");
 }
+
+{
+  // Regression: chain-conversion rows are the exploit-development lane that lifts a walled lead
+  // into a higher rung. The Go producer decays/caps them by conversion-lane attempts (max 6) and
+  // exempts them from escalation withholds, so a terminal hunt observation must not block the
+  // lease immediately. Every live chain-conversion row was skipped as feedback-blocked before this.
+  const cacheRoot = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "appleworm-yield-chain-conversion-terminal-"));
+  fs.mkdirSync(path.join(cacheRoot, "data", "learning"), { recursive: true });
+  fs.writeFileSync(path.join(cacheRoot, "data", "learning", "feedback.jsonl"), `${JSON.stringify({
+    unix: 2200,
+    kind: "observation",
+    lane: "chain-conversion",
+    lead: "chain-wall-lead",
+    outcome: "wall",
+    failure_class: "reachability-wall",
+    failure_subtype: "sink-unreachable",
+    next_action: "pivot",
+    resource_delta: "",
+  })}\n`);
+  fs.writeFileSync(path.join(cacheRoot, "data", "learning", "pipeline_latest.json"), JSON.stringify({
+    head: "current-head",
+    generated_at: new Date().toISOString(),
+    metrics: { yield_queue: [
+      {
+        kind: "chain-conversion",
+        lead_key: "chain-wall-lead",
+        next_command: "./bin/appleworm-mem workspace -lead chain-wall-lead -json",
+        priority: 999,
+        reward_ceiling_usd: 1000000,
+        actionability_score: 990,
+      },
+      {
+        kind: "high-reward-lead",
+        lead_key: "fresh-after-chain-wall",
+        next_command: "yield-plan quicklook -target real-parser",
+        priority: 900,
+        reward_ceiling_usd: 1000000,
+        actionability_score: 900,
+      },
+    ] },
+  }));
+  const calls = [];
+  function execText(bin, args) {
+    calls.push({ bin, args });
+    if (bin === "git" && args.includes("rev-parse")) return "current-head\n";
+    if (args[0] === "yield-plan" && args[1] === "next") throw new Error("wide cached queue should preempt live fetch");
+    if (args[0] === "lease") return "ok\n";
+    if (args[0] === "escalate-next") throw new Error("cached fallback row should preempt depth-first escalation");
+    throw new Error(`unexpected execText call: ${bin} ${args.join(" ")}`);
+  }
+  function recentQueueService() { return { cycles_observed: 0 }; }
+  const schedulerStart = source.indexOf("const QUEUE_KIND");
+  const fn = new Function(
+    "execText",
+    "MEM",
+    "MEM_CMD_TIMEOUT_MS",
+    "positiveInt",
+    "actionabilityOrderedYieldRows",
+    "recentQueueService",
+    "ROOT",
+    "fs",
+    "path",
+    `${source.slice(schedulerStart, end)}\nreturn nextEscalation("worker-chain-conversion-terminal-feedback", { includeHighRewardYieldQueue: true });`,
+  );
+  const lead = fn(execText, "appleworm-mem", 1000, (_value, fallback) => fallback, actionabilityOrderedYieldRows, recentQueueService, cacheRoot, fs, path);
+  assert.equal(lead && lead.lead_key, "chain-wall-lead", "a chain-conversion row must not be skipped by terminal hunt feedback on its lead");
+  assert.equal(calls.some((c) => c.args[0] === "lease" && c.args.includes("yield:chain-wall-lead")), true);
+}

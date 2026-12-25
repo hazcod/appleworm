@@ -3799,9 +3799,19 @@ class DirectMonkeyPatch:
         self._changes.append((target, name, getattr(target, name)))
         setattr(target, name, value)
 
+    def delenv(self, name, raising=True):
+        if name in os.environ:
+            self._changes.append((os.environ, name, os.environ[name]))
+            os.environ.pop(name)
+        elif raising:
+            raise KeyError(name)
+
     def undo(self):
         for target, name, value in reversed(self._changes):
-            setattr(target, name, value)
+            if target is os.environ:
+                os.environ[name] = value
+            else:
+                setattr(target, name, value)
 
 
 def test_recent_overseer_report_ignores_human_gated_payout_doctor_warn():
@@ -7732,8 +7742,12 @@ def test_operator_notify_channel_ok_without_ledger(tmp_path):
     assert (level, key) == ("OK", "operator-notify-channel")
 
 
-def test_unstageable_base_sweep_surfaces_downgrades_and_errors(tmp_path):
+def test_unstageable_base_sweep_surfaces_downgrades_and_errors(tmp_path, monkeypatch):
     mod = load_self_audit()
+    # Hunter/overseer seats export APPLEWORM_MEM_BIN=<runtime-root>/bin/appleworm-mem;
+    # check_unstageable_base_sweep prefers it over root/bin/appleworm-mem, so without
+    # clearing it this test runs the REAL binary instead of its tmp_path fake.
+    monkeypatch.delenv("APPLEWORM_MEM_BIN", raising=False)
     (tmp_path / "bin").mkdir()
     fake = tmp_path / "bin" / "appleworm-mem"
 
