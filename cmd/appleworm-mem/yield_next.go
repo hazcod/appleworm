@@ -19856,10 +19856,18 @@ func yieldNextChainConversionFloorSlots(limit int) int {
 	return minInt(floor, limit/4)
 }
 
-// yieldNextChainConversionFloorCandidate reports a runnable high-payout conversion row. It reuses
-// yieldNextHighPayoutFrontCandidate so the floor and the fronting passes agree on eligibility.
+// yieldNextChainConversionFloorCandidate reports a runnable conversion row the floor may serve. The
+// floor admits rows at the 100k payout ceiling (sandbox-escape / TCC class) as well as the 250k+ front
+// candidates, so when the top kernel-LPE plans are busy or cooling down the floor still fills its slots
+// with a concrete conversion rather than leaving the hunter window without one.
 func yieldNextChainConversionFloorCandidate(item yieldNextItem) bool {
-	return item.Kind == yieldQueueKindChainConversion && yieldNextHighPayoutFrontCandidate(item)
+	if item.Kind != yieldQueueKindChainConversion {
+		return false
+	}
+	if item.HardwareGated || item.Priority < 70 || yieldNextFrontBlockedStatus(item) {
+		return false
+	}
+	return item.RewardCeilingUSD >= 100000
 }
 
 // yieldNextChainConversionFloorVictim reports a window row the floor may displace. It protects every
@@ -19940,9 +19948,11 @@ func reassertYieldNextChainConversionFloor(items []yieldNextItem, limit int) []y
 			continue
 		}
 		victim := -1
-		// Prefer displacing a conversion row that is not in the desired set.
+		// Prefer displacing a conversion row that is not in the desired set. Any conversion row can
+		// yield its slot to a higher-ranked desired conversion, including a low-payout one that the
+		// generic victim pass protects via the coverage-reserved kind list.
 		for i := window - 1; i >= 0; i-- {
-			if out[i].Kind == yieldQueueKindChainConversion && yieldNextChainConversionFloorCandidate(out[i]) && !desiredIdx[i] {
+			if out[i].Kind == yieldQueueKindChainConversion && !desiredIdx[i] {
 				victim = i
 				break
 			}

@@ -21,7 +21,8 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 	_ = ctx
 	templates := learning.LoadPatternTemplates()
 	blocks := learning.EscalationHardLeaseBlocks(time.Now().Unix())
-	plans := learning.ChainConversionPlansWithBlocks(r.Candidates, templates, blocks)
+	normBlocks := normalizeChainConversionBlocks(blocks)
+	plans := learning.ChainConversionPlansWithBlocks(r.Candidates, templates, normBlocks)
 	// Attach the lead's escalation context (build, evidence, concrete next_mutation) so the plan's
 	// next step is the lead-specific work already queued, not only the generic template shape.
 	escs := map[string]learning.Escalation{}
@@ -46,6 +47,11 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 		haveLead[id] = true
 		plans = append(plans, p)
 	}
+	// Gap-fill plans are built from open gap leads, not candidate links, so ChainConversionPlansWithBlocks
+	// never saw them. Apply the same hard lease blocks here: a gap-fill lead parked on a pre-target
+	// prerequisite (e.g. nfsv4-1 prerequisite-missing) must carry blocked= so the hunter skips it and the
+	// yield queue does not emit a row the autonomous lease-block filter then drops.
+	applyChainConversionBlocks(plans, normBlocks)
 	plans = learning.AnnotateConversionPlansWithLeads(plans, escs)
 	// Attach missing-transition demand: a lead whose Requires -> Grants fills a high-EV ChainGap is
 	// high-leverage even when its own EVGain is modest. Rank by EVGain + GapEV so gap-filling leads
@@ -102,6 +108,36 @@ func buildChainConversionReport(top int, lead, kind, position string) learning.C
 		plans = plans[:top]
 	}
 	return learning.ChainConversionReport{TargetBuild: build, Plans: plans, Templates: len(templates)}
+}
+
+// normalizeChainConversionBlocks rekeys hard lease blocks by the lead routing identity the plan
+// lookup uses, so a yield: prefix, case difference, or finding-signature spelling on the escalation
+// row still blocks its plan.
+func normalizeChainConversionBlocks(blocks map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range blocks {
+		if id := learning.LeadRoutingIdentity(k); id != "" {
+			out[id] = v
+		}
+	}
+	return out
+}
+
+// applyChainConversionBlocks stamps the hard lease blocker onto every plan whose lead is blocked,
+// leaving an already-blocked plan's reason intact. Gap-fill plans bypass ChainConversionPlansWithBlocks,
+// so the report calls this after appending them.
+func applyChainConversionBlocks(plans []learning.ChainConversionPlan, blocks map[string]string) {
+	if len(blocks) == 0 {
+		return
+	}
+	for i := range plans {
+		if plans[i].BlockedBy != "" {
+			continue
+		}
+		if reason, ok := blocks[learning.LeadRoutingIdentity(plans[i].LeadKey)]; ok {
+			plans[i].BlockedBy = reason
+		}
+	}
 }
 
 func cmdChainConversions(args []string) {

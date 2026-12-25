@@ -69,3 +69,40 @@ func TestChainConversionReportFromEscalations(t *testing.T) {
 		}
 	}
 }
+
+func TestChainConversionBlocksApplyToGapFillPlans(t *testing.T) {
+	// EscalationHardLeaseBlocks keys rows by trimYieldPrefix(LeadKey); the plan lookup uses the
+	// lead routing identity. Normalisation must bridge yield: prefixes, case, and finding-signature
+	// spellings, and applyChainConversionBlocks must stamp gap-fill plans that never went through
+	// ChainConversionPlansWithBlocks.
+	raw := map[string]string{
+		"yield:nfsv4-1-back-channel-callback-cb-sequence-slot25-seq0-4-current-build": "escalation-pre-target-prerequisite-blocked",
+		"leak|lead:Some-Lead": "escalation-resource-blocker",
+	}
+	norm := normalizeChainConversionBlocks(raw)
+	if norm["nfsv4-1-back-channel-callback-cb-sequence-slot25-seq0-4-current-build"] == "" {
+		t.Fatalf("yield: prefix was not normalised: %v", norm)
+	}
+	if norm["some-lead"] == "" {
+		t.Fatalf("finding-signature prefix/case was not normalised: %v", norm)
+	}
+	plans := []learning.ChainConversionPlan{
+		{LeadKey: "yield:nfsv4-1-back-channel-callback-cb-sequence-slot25-seq0-4-current-build"},
+		{LeadKey: "some-lead"},
+		{LeadKey: "unblocked-lead"},
+		{LeadKey: "yield:nfsv4-1-back-channel-callback-cb-sequence-slot25-seq0-4-current-build", BlockedBy: "already-blocked"},
+	}
+	applyChainConversionBlocks(plans, norm)
+	if plans[0].BlockedBy != "escalation-pre-target-prerequisite-blocked" {
+		t.Fatalf("gap-fill plan must carry its hard lease block, got %q", plans[0].BlockedBy)
+	}
+	if plans[1].BlockedBy != "escalation-resource-blocker" {
+		t.Fatalf("finding-signature plan must carry its hard lease block, got %q", plans[1].BlockedBy)
+	}
+	if plans[2].BlockedBy != "" {
+		t.Fatalf("unblocked plan must stay unblocked, got %q", plans[2].BlockedBy)
+	}
+	if plans[3].BlockedBy != "already-blocked" {
+		t.Fatalf("existing block reason must be preserved, got %q", plans[3].BlockedBy)
+	}
+}

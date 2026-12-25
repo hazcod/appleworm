@@ -220,3 +220,51 @@ func TestChainConversionFloorCoexistsWithFinishMeAndTriageFloors(t *testing.T) {
 		t.Fatalf("finish-me floor must survive the chain-conversion floor, got %d: %v", n, yieldNextKindsForTest(got[:12]))
 	}
 }
+
+func TestChainConversionFloorAdmits100kRows(t *testing.T) {
+	t.Setenv(chainConversionFloorEnv, "")
+	low := yieldNextItem{
+		Kind: yieldQueueKindChainConversion, Priority: 200, RewardCeilingUSD: 100000,
+		ExpectedValue: 1.0, ImpactClass: "sandbox-escape", NextCommand: "x",
+		LeadKey: "chain-conversion-lead-100k",
+	}
+	items := append(chainConversionFloorFiller(24), low)
+	got := diversifyYieldNextItems(items, 8)
+	found := false
+	for _, it := range got[:8] {
+		if it.Kind == yieldQueueKindChainConversion && it.LeadKey == low.LeadKey {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the floor must fill a slot with a 100k payout conversion when no 250k+ candidate exists: %v", yieldNextKindsForTest(got[:8]))
+	}
+}
+
+func TestChainConversionFloorDisplacesLowPayoutConversionRow(t *testing.T) {
+	t.Setenv(chainConversionFloorEnv, "")
+	low := yieldNextItem{
+		Kind: yieldQueueKindChainConversion, Priority: 190, RewardCeilingUSD: 25000,
+		ExpectedValue: 0.2, ImpactClass: "tcc-bypass", NextCommand: "x",
+		LeadKey: "chain-conversion-lead-low",
+	}
+	items := append(chainConversionFloorFiller(7), low)
+	items = append(items, chainConversionFloorRow(0, "kernel-lpe", 1.5, 260))
+	got := reassertYieldNextChainConversionFloor(items, 8)
+	window := got[:8]
+	if n := countChainConversionRows(window); n != 1 {
+		t.Fatalf("the floor must swap the low-payout conversion row for the desired candidate, got %d: %v", n, yieldNextKindsForTest(window))
+	}
+	found := false
+	for _, it := range window {
+		if it.LeadKey == "chain-conversion-lead-00" {
+			found = true
+		}
+		if it.LeadKey == low.LeadKey {
+			t.Fatalf("the low-payout conversion row must yield its slot: %v", leadKeysOf(window))
+		}
+	}
+	if !found {
+		t.Fatalf("the desired conversion candidate must sit in the window: %v", leadKeysOf(window))
+	}
+}
