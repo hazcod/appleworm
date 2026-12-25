@@ -28,6 +28,9 @@ func yieldNextFromChainConversions(opts yieldNextOptions) []yieldNextItem {
 	escs := map[string]learning.Escalation{}
 	for _, e := range learning.ListEscalations("") {
 		escs[e.LeadKey] = e
+		if qk := learning.EscalationQueueKey(e.LeadKey); qk != "" && qk != e.LeadKey {
+			escs[qk] = e
+		}
 	}
 	return chainConversionItems(rep.Plans, escs, opts.feedback)
 }
@@ -57,7 +60,15 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 			chainConversionDecay*minInt(attempts, 3)
 		priority = minInt(chainConversionMaxPrio, priority)
 
-		ceiling := chainConversionRewardCeiling(p, escs[p.LeadKey])
+		e := escs[p.LeadKey]
+		if e.LeadKey == "" {
+			e = escs[learning.EscalationQueueKey(p.LeadKey)]
+		}
+		ceiling := chainConversionRewardCeiling(p, e)
+		impact := ""
+		if class := learning.EscalationImpactClass(e); class.Critical() {
+			impact = string(class)
+		}
 		skill := "appleworm-exploit-pattern-templates"
 		if p.Position == learning.PositionKernel {
 			skill = "kernel-groom-matrix"
@@ -85,6 +96,7 @@ func chainConversionItems(plans []learning.ChainConversionPlan, escs map[string]
 			RewardCeilingUSD: ceiling,
 			Skill:            skill,
 			ExpectedValue:    p.EVGain,
+			ImpactClass:      impact,
 			NextCommand:      nextCommand,
 			Why:              why,
 			RequiredArtifact: required,

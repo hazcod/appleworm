@@ -666,6 +666,7 @@ func yieldNextItems(opts yieldNextOptions) []yieldNextItem {
 	if opts.Autonomous {
 		items = prependYieldNextAllBlockedQueueRecovery(items)
 	}
+	items = reassertYieldNextChainConversionFloor(items, opts.Limit)
 	if opts.Limit > 0 && len(items) > opts.Limit {
 		return items[:opts.Limit]
 	}
@@ -2617,7 +2618,8 @@ func yieldNextAwaitingOperatorExemptKind(kind string) bool {
 	switch kind {
 	case "blocker-unlock", "queue-recovery", yieldQueueKindCapabilityOpportunity,
 		yieldQueueKindPackageBlocker, yieldQueueKindPackageRepair, yieldQueueKindPackageUpgrade,
-		yieldQueueKindPackageQuarantine, yieldQueueKindPackageReady, yieldQueueKindImpactUpgrade:
+		yieldQueueKindPackageQuarantine, yieldQueueKindPackageReady, yieldQueueKindImpactUpgrade,
+		yieldQueueKindChainConversion:
 		return true
 	}
 	return yieldNextCoverageReservedKind(kind)
@@ -19346,7 +19348,7 @@ func diversifyYieldNextItems(items []yieldNextItem, limit int) []yieldNextItem {
 	out = limitYieldNextKindTotal(out, yieldQueueKindBootromPatternReplay, 2)
 	out = limitYieldNextStaticBreadthTotal(out, limit)
 	out = limitYieldNextKindTotal(out, yieldQueueKindChainUpgrade, 10)
-	out = limitYieldNextKindTotal(out, yieldQueueKindChainConversion, 8)
+	out = limitYieldNextKindTotal(out, yieldQueueKindChainConversion, 12)
 	out = limitYieldNextKindTotal(out, yieldQueueKindStaleStage, 10)
 	// Keep advisory capability work visible, but never let later actionability or
 	// service-rotation passes restore it ahead of concrete executable hunt work.
@@ -19364,6 +19366,7 @@ func diversifyYieldNextItems(items []yieldNextItem, limit int) []yieldNextItem {
 	// draining the primitive -> artifact cliff.
 	out = reassertYieldNextFinishMeFloor(out, limit)
 	out = reassertYieldNextVariantTriageFloor(out, limit)
+	out = reassertYieldNextChainConversionFloor(out, limit)
 	return out
 }
 
@@ -19722,7 +19725,7 @@ func yieldNextCoverageReservedKind(kind string) bool {
 			return true
 		}
 	}
-	return false
+	return kind == yieldQueueKindChainConversion
 }
 
 // yieldNextVariantLifecycleKind reports the Apple-CVE variant lifecycle lanes the floor never takes a
@@ -19807,6 +19810,166 @@ func reassertYieldNextVariantTriageFloor(items []yieldNextItem, limit int) []yie
 		out[victim], out[candidate] = out[candidate], out[victim]
 		have++
 		next = candidate + 1
+	}
+	return out
+}
+
+// Chain-conversion floor.
+//
+// The chain-conversion lane is the exploit-development step that moves a proven link to a higher
+// rung or capability (e.g. arbitrary-read -> pc-control/code-exec @ kernel). Its rows ranked at 9-22
+// of the autonomous queue and were ABSENT from the 4-row and 8-row windows the hunters actually serve
+// (Codex/MLX yieldN=4, Claude PROMPT_YIELD_N=8), so the highest-EV conversion plans were only worked
+// when an agent happened to name them. APPLEWORM_CHAIN_CONVERSION_FLOOR reserves a small floor of
+// high-payout conversion rows in the served window, preferring typed critical-impact classes and
+// higher EV gain. It is a floor, not a pin: it swaps rows in from beyond the window for displaceable
+// rows, never displacing a floor row, blocker-unlock/front-locked/runtime-mutation row, a lane that
+// owns a reserved slot, another variant lifecycle stage, a critical-impact reserved row, or hardware
+// synthesis coverage.
+const (
+	yieldNextChainConversionFloorEnv       = "APPLEWORM_CHAIN_CONVERSION_FLOOR"
+	yieldNextChainConversionFloorDefault   = 4
+	yieldNextChainConversionFloorMinWindow = 4
+)
+
+// yieldNextChainConversionFloor returns the floor in rows per served window. Unset/negative/unparsable
+// is the default; 0 is the explicit off switch.
+func yieldNextChainConversionFloor() int {
+	raw := strings.TrimSpace(os.Getenv(yieldNextChainConversionFloorEnv))
+	if raw == "" {
+		return yieldNextChainConversionFloorDefault
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return yieldNextChainConversionFloorDefault
+	}
+	return n
+}
+
+// yieldNextChainConversionFloorSlots is the floor for a served window of `limit` rows: the configured
+// count, never more than a quarter of the window. A window under four rows carries no floor.
+func yieldNextChainConversionFloorSlots(limit int) int {
+	floor := yieldNextChainConversionFloor()
+	if floor <= 0 || limit < yieldNextChainConversionFloorMinWindow {
+		return 0
+	}
+	return minInt(floor, limit/4)
+}
+
+// yieldNextChainConversionFloorCandidate reports a runnable high-payout conversion row. It reuses
+// yieldNextHighPayoutFrontCandidate so the floor and the fronting passes agree on eligibility.
+func yieldNextChainConversionFloorCandidate(item yieldNextItem) bool {
+	return item.Kind == yieldQueueKindChainConversion && yieldNextHighPayoutFrontCandidate(item)
+}
+
+// yieldNextChainConversionFloorVictim reports a window row the floor may displace. It protects every
+// lane that owns a reserved slot (tail coverage, lifecycle reservations, the chain-conversion floor
+// itself), the finish-me and variant-triage floors, blocker-unlock/front-locked/runtime-mutation rows,
+// variant lifecycle stages, critical-impact reserved rows, and hardware-synthesis coverage.
+func yieldNextChainConversionFloorVictim(item yieldNextItem) bool {
+	if yieldNextChainConversionFloorCandidate(item) {
+		return false
+	}
+	if yieldNextFinishMeWork(item) {
+		return false
+	}
+	if yieldNextVariantTriageFloorCandidate(item) {
+		return false
+	}
+	if item.Kind == "blocker-unlock" || yieldNextFrontLocked(item) || yieldNextRuntimeMutationContinuationWork(item) {
+		return false
+	}
+	if yieldNextCoverageReservedKind(item.Kind) || yieldNextVariantLifecycleKind(item.Kind) {
+		return false
+	}
+	if item.CriticalReserved || item.Kind == yieldQueueKindHardwareSynthesis {
+		return false
+	}
+	return true
+}
+
+// reassertYieldNextChainConversionFloor guarantees the served window carries at least
+// yieldNextChainConversionFloorSlots(limit) runnable high-payout chain-conversion rows when the queue
+// holds that many. All candidates are ranked by typed critical-impact class, then EV gain, then
+// priority; the top `slots` are the desired set. A desired candidate beyond the window swaps in for
+// a non-desired conversion row first, then for the lowest-ranked displaceable row in the back half,
+// falling back to the front half (never index 0) when the back half is protected.
+func reassertYieldNextChainConversionFloor(items []yieldNextItem, limit int) []yieldNextItem {
+	slots := yieldNextChainConversionFloorSlots(limit)
+	if slots <= 0 || len(items) <= 1 {
+		return items
+	}
+	window := minInt(limit, len(items))
+	if window >= len(items) {
+		return items
+	}
+	type cand struct {
+		idx int
+	}
+	var cands []cand
+	for i := 0; i < len(items); i++ {
+		if yieldNextChainConversionFloorCandidate(items[i]) {
+			cands = append(cands, cand{idx: i})
+		}
+	}
+	if len(cands) == 0 {
+		return items
+	}
+	sort.SliceStable(cands, func(a, b int) bool {
+		ia, ib := items[cands[a].idx], items[cands[b].idx]
+		if ra, rb := learning.ImpactClass(ia.ImpactClass).Rank(), learning.ImpactClass(ib.ImpactClass).Rank(); ra != rb {
+			return ra > rb
+		}
+		if ia.ExpectedValue != ib.ExpectedValue {
+			return ia.ExpectedValue > ib.ExpectedValue
+		}
+		if ia.Priority != ib.Priority {
+			return ia.Priority > ib.Priority
+		}
+		return cands[a].idx < cands[b].idx
+	})
+	desired := cands[:minInt(slots, len(cands))]
+	desiredIdx := map[int]bool{}
+	for _, c := range desired {
+		desiredIdx[c.idx] = true
+	}
+	out := append([]yieldNextItem(nil), items...)
+	backHalf := window / 2
+	for _, c := range desired {
+		if c.idx < window {
+			continue
+		}
+		victim := -1
+		// Prefer displacing a conversion row that is not in the desired set.
+		for i := window - 1; i >= 0; i-- {
+			if out[i].Kind == yieldQueueKindChainConversion && yieldNextChainConversionFloorCandidate(out[i]) && !desiredIdx[i] {
+				victim = i
+				break
+			}
+		}
+		if victim < 0 {
+			for i := window - 1; i >= backHalf; i-- {
+				if yieldNextChainConversionFloorVictim(out[i]) {
+					victim = i
+					break
+				}
+			}
+		}
+		if victim < 0 {
+			for i := backHalf - 1; i >= 1; i-- {
+				if yieldNextChainConversionFloorVictim(out[i]) {
+					victim = i
+					break
+				}
+			}
+		}
+		if victim < 0 {
+			break
+		}
+		out[victim], out[c.idx] = out[c.idx], out[victim]
+		// The swapped-in candidate now sits at victim; the displaced row sits at c.idx.
+		desiredIdx[victim] = true
+		delete(desiredIdx, c.idx)
 	}
 	return out
 }
