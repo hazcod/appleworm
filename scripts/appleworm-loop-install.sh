@@ -186,5 +186,40 @@ launchctl bootstrap "gui/$UID_N" "$LA/com.appleworm.tart-base-refresh.plist"
 launchctl enable "gui/$UID_N/com.appleworm.tart-base-refresh"
 echo "[loop-install] com.appleworm.tart-base-refresh installed (hourly --if-base-absent; not kickstarted)."
 
+# Hunt-events rotation: bounds data/hunt_events.jsonl so agentd AppendBatchChecked's readAllLocked()
+# stays fast (atomic-rename rotation at CAP_MB; gzip-archives the full segment, intel-safe). It only
+# lived in the retired sudo-model deploy-launchd.sh, so a gui-domain enablement never bootstrapped it
+# -> unbounded hunt_events.jsonl -> the append-ETIMEDOUT bloat class (the 2026-12-17 6.5GB regression).
+cat > "$LA/com.appleworm.hunt-events-rotate.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.appleworm.hunt-events-rotate</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$ROOT/scripts/hunt-events-rotate.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>$HOME</string>
+    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+    <key>APPLEWORM_ROOT</key><string>$ROOT</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>1800</integer>
+  <key>StandardOutPath</key><string>$ROOT/logs/hunt-events-rotate.launchd.log</string>
+  <key>StandardErrorPath</key><string>$ROOT/logs/hunt-events-rotate.launchd.log</string>
+  <key>WorkingDirectory</key><string>$ROOT</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$UID_N/com.appleworm.hunt-events-rotate" 2>/dev/null || true
+launchctl bootstrap "gui/$UID_N" "$LA/com.appleworm.hunt-events-rotate.plist"
+launchctl enable "gui/$UID_N/com.appleworm.hunt-events-rotate"
+launchctl kickstart -k "gui/$UID_N/com.appleworm.hunt-events-rotate"
+echo "[loop-install] com.appleworm.hunt-events-rotate installed + started (30m interval; under-cap no-op)."
+
 echo "--- loaded appleworm jobs ---"
 launchctl list | grep -i appleworm || true
