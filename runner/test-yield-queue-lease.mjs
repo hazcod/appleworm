@@ -4687,7 +4687,10 @@ console.log("run-slot contention lease gate: ok");
       calls.push([bin, ...args].join(" "));
       if (bin === "git" && args.includes("rev-parse")) return "current-head\n";
       if (bin === "git") throw new Error("source changed");
-      if (args[0] === "yield-plan") return JSON.stringify(wideRows);
+      if (args[0] === "yield-plan") {
+        const n = Number(args[args.indexOf("-n") + 1]) || wideRows.length;
+        return JSON.stringify(wideRows.slice(0, n));
+      }
       return "";
     }
     const fn = new Function("execText", "MEM", "MEM_CMD_TIMEOUT_MS", "fs", "path", "ROOT", "positiveInt",
@@ -4706,25 +4709,26 @@ console.log("run-slot contention lease gate: ok");
   assert.equal(r.rows.length, 8, "an 8-row hunt request must not be starved by a legacy 3-row cache");
   assert.equal(r.rows[3]?.kind, "chain-conversion", "rows 4-8 (including chain-conversion) must be served");
   assert.deepEqual(r.calls.find((c) => c.includes("yield-plan next")).split(" ").slice(0, 5),
-    ["appleworm-mem", "yield-plan", "next", "-n", "40"], "small callers must fetch the full cache capacity");
+    ["appleworm-mem", "yield-plan", "next", "-n", "8"], "the hunt path must fetch its own 8-row window");
   let rewritten = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-  assert.equal(rewritten.rows.length, 40, "a small caller must write the full cache capacity");
-  assert.equal(rewritten.fetch_limit, 40, "cache snapshot must record the fetch width");
+  assert.equal(rewritten.rows.length, 8, "the hunt path must write at least its 8-row window");
+  assert.equal(rewritten.fetch_limit, 8, "cache snapshot must record the fetch width");
 
-  // A 3-row preview request must return 3 rows but still write the full snapshot.
+  // A 3-row preview request must return 3 rows but still write at least the
+  // 8-row hunt window so the next hunt cycle is not starved.
   fs.writeFileSync(cacheFile, JSON.stringify({
     generated_unix_ms: Date.now() - 2 * 60 * 60 * 1000,
     head: "current-head",
-    fetch_limit: 40,
+    fetch_limit: 8,
     rows: wideRows.slice(0, 3),
   }));
   r = run(3);
   assert.equal(r.rows.length, 3, "a preview request must still return only the requested rows");
   assert.deepEqual(r.calls.find((c) => c.includes("yield-plan next")).split(" ").slice(0, 5),
-    ["appleworm-mem", "yield-plan", "next", "-n", "40"], "a preview refresh must fetch the full cache capacity");
+    ["appleworm-mem", "yield-plan", "next", "-n", "8"], "a preview refresh must fetch at least the hunt window");
   rewritten = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-  assert.equal(rewritten.rows.length, 40, "a preview refresh must not shrink the shared cache to 3 rows");
-  assert.equal(rewritten.fetch_limit, 40);
+  assert.equal(rewritten.rows.length, 8, "a preview refresh must not shrink the shared cache below 8 rows");
+  assert.equal(rewritten.fetch_limit, 8);
 
   // Async refresh triggered by a 3-row preview must also spawn the full capacity.
   const spawned = [];
